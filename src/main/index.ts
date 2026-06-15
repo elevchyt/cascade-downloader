@@ -3,10 +3,12 @@ import { join } from 'path'
 import {
   checkEnvironment,
   getInfo,
+  setBinaries,
   startDownload,
   type DownloadOptions,
   type RunningDownload
 } from './ytdlp'
+import { resolveBinaries } from './binaries'
 
 const isDev = !app.isPackaged
 
@@ -120,6 +122,10 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(() => {
+  // Point the engine at the bundled binaries (falls back to PATH in dev).
+  const bins = resolveBinaries()
+  setBinaries({ ytdlp: bins.ytdlp, ffmpeg: bins.ffmpeg })
+
   registerIpc()
   createWindow()
 

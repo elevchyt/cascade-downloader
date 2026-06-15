@@ -8,3 +8,4 @@ out
 !.env.example
 release
 .vite
+resources/bin
