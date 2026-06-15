@@ -50,7 +50,6 @@ export interface DownloadOptions {
   audioBitrate: string
   // playlist
   downloadPlaylist: boolean
-  embedThumbnail: boolean
   embedMetadata: boolean
 }
 
@@ -173,19 +172,17 @@ export function buildArgs(opts: DownloadOptions): string[] {
 
   if (opts.embedMetadata) args.push('--embed-metadata')
 
+  // Cover art / thumbnails are never downloaded or embedded.
+  args.push('--no-embed-thumbnail', '--no-write-thumbnail')
+
   if (opts.mode === 'audio') {
     args.push('-x', '--audio-format', opts.audioFormat)
     // yt-dlp: 0 (best VBR) .. 10, or a bitrate like 192K
     args.push('--audio-quality', opts.audioBitrate === 'best' ? '0' : `${opts.audioBitrate}K`)
-    // Thumbnail embedding is reliable for mp3/opus.
-    if (opts.embedThumbnail && (opts.audioFormat === 'mp3' || opts.audioFormat === 'opus')) {
-      args.push('--embed-thumbnail')
-    }
   } else {
     args.push('-f', videoFormatSelector(opts.container, opts.videoQuality))
     args.push('--merge-output-format', opts.container)
     args.push('--remux-video', opts.container)
-    if (opts.embedThumbnail) args.push('--embed-thumbnail')
   }
 
   args.push(opts.url)
@@ -222,6 +219,7 @@ export function startDownload(opts: DownloadOptions, cb: DownloadCallbacks): Run
   const args = buildArgs(opts)
   const child = spawn(YT_DLP_BIN, args, { windowsHide: true })
 
+  let cancelled = false
   let stderrBuf = ''
 
   const handleLine = (raw: string): void => {
@@ -249,7 +247,6 @@ export function startDownload(opts: DownloadOptions, cb: DownloadCallbacks): Run
     else if (line.includes('[Merger]')) cb.onStage('Merging streams')
     else if (line.includes('[VideoRemuxer]') || line.includes('[VideoConvertor]'))
       cb.onStage('Remuxing video')
-    else if (line.includes('[EmbedThumbnail]')) cb.onStage('Embedding thumbnail')
     else if (line.includes('[Metadata]')) cb.onStage('Writing metadata')
     else if (/Downloading item \d+ of \d+/.test(line)) cb.onStage(line.split(']').pop()?.trim() ?? line)
 
@@ -282,6 +279,8 @@ export function startDownload(opts: DownloadOptions, cb: DownloadCallbacks): Run
 
   child.on('close', (code) => {
     if (stdoutBuf.trim()) handleLine(stdoutBuf)
+    // Stopped by the user — the renderer already shows "Cancelled".
+    if (cancelled) return
     if (code === 0) {
       cb.onDone(0)
     } else {
@@ -292,6 +291,7 @@ export function startDownload(opts: DownloadOptions, cb: DownloadCallbacks): Run
 
   return {
     cancel: (): void => {
+      cancelled = true
       if (process.platform === 'win32' && child.pid) {
         // Kill the whole tree so ffmpeg children die too.
         spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })

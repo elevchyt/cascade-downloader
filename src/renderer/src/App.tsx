@@ -111,7 +111,6 @@ function App(): React.JSX.Element {
       audioFormat: config.audioFormat,
       audioBitrate: config.audioBitrate,
       downloadPlaylist: config.downloadPlaylist,
-      embedThumbnail: config.embedThumbnail,
       embedMetadata: config.embedMetadata
     })
   }

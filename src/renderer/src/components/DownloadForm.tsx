@@ -43,7 +43,6 @@ export interface StartConfig {
   audioFormat: AudioFormat
   audioBitrate: string
   downloadPlaylist: boolean
-  embedThumbnail: boolean
   embedMetadata: boolean
 }
 
@@ -84,7 +83,6 @@ export function DownloadForm({
   const [audioFormat, setAudioFormat] = useState<AudioFormat>('mp3')
   const [audioBitrate, setAudioBitrate] = useState('320')
   const [downloadPlaylist, setDownloadPlaylist] = useState(false)
-  const [embedThumbnail, setEmbedThumbnail] = useState(true)
   const [embedMetadata, setEmbedMetadata] = useState(true)
 
   const looksLikeUrl = /^https?:\/\/\S+$/i.test(url.trim())
@@ -117,7 +115,6 @@ export function DownloadForm({
       audioFormat,
       audioBitrate,
       downloadPlaylist,
-      embedThumbnail,
       embedMetadata
     })
     // Reset the link, keep the chosen options for the next one.
@@ -291,12 +288,6 @@ export function DownloadForm({
           checked={downloadPlaylist}
           disabled={info ? !info.isPlaylist : false}
           onChange={setDownloadPlaylist}
-        />
-        <ToggleRow
-          label="Embed thumbnail"
-          hint="Save the cover art into the file"
-          checked={embedThumbnail}
-          onChange={setEmbedThumbnail}
         />
         <ToggleRow
           label="Embed metadata"

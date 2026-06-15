@@ -1,5 +1,6 @@
 import {
   X,
+  Square,
   FolderOpen,
   CheckCircle2,
   AlertCircle,
@@ -75,13 +76,14 @@ export function QueueItem({
             <div className="flex shrink-0 items-center gap-1">
               {active && (
                 <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7"
-                  title="Cancel"
+                  variant="destructive"
+                  size="sm"
+                  className="h-7 gap-1.5 px-2.5"
+                  title="Stop this download"
                   onClick={() => onCancel(job.id)}
                 >
-                  <X className="h-4 w-4" />
+                  <Square className="h-3 w-3 fill-current" />
+                  Stop
                 </Button>
               )}
               {job.status === 'done' && (

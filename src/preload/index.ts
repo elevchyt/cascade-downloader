@@ -20,7 +20,6 @@ export interface DownloadOptions {
   audioFormat: 'mp3' | 'vorbis' | 'opus'
   audioBitrate: string
   downloadPlaylist: boolean
-  embedThumbnail: boolean
   embedMetadata: boolean
 }
 
