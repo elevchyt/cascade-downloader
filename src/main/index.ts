@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage } from 'electron'
 import { join } from 'path'
 import {
   checkEnvironment,
@@ -8,9 +8,22 @@ import {
   type DownloadOptions,
   type RunningDownload
 } from './ytdlp'
-import { resolveBinaries } from './binaries'
+import {
+  resolveBinaries,
+  installEngine,
+  isManagedInstalled,
+  managedInstallSupported
+} from './engine'
 
 const isDev = !app.isPackaged
+
+const appIcon = nativeImage.createFromPath(join(__dirname, '../../resources/icon.png'))
+
+/** Re-point the engine at whatever binaries are currently available. */
+function refreshBinaries(): void {
+  const bins = resolveBinaries()
+  setBinaries({ ytdlp: bins.ytdlp, ffmpeg: bins.ffmpeg })
+}
 
 let mainWindow: BrowserWindow | null = null
 
@@ -25,6 +38,7 @@ function createWindow(): void {
     minHeight: 640,
     show: false,
     backgroundColor: '#09090b',
+    icon: appIcon.isEmpty() ? undefined : appIcon,
     titleBarStyle: 'hidden',
     titleBarOverlay: {
       color: '#09090b',
@@ -64,6 +78,32 @@ function registerIpc(): void {
   ipcMain.handle('app:getDefaultDownloadDir', () => app.getPath('downloads'))
 
   ipcMain.handle('env:check', () => checkEnvironment())
+
+  // Engine (yt-dlp + ffmpeg) status: is it ready, and can we auto-install it?
+  ipcMain.handle('engine:check', async () => {
+    refreshBinaries()
+    const env = await checkEnvironment()
+    return {
+      ready: Boolean(env.ytdlp && env.ffmpeg),
+      ytdlp: env.ytdlp,
+      ffmpeg: env.ffmpeg,
+      managedInstalled: isManagedInstalled(),
+      canInstall: managedInstallSupported
+    }
+  })
+
+  // Download + unpack the managed engine, streaming progress to the renderer.
+  ipcMain.handle('engine:install', async () => {
+    try {
+      await installEngine((p) => send('engine:progress', p))
+      refreshBinaries()
+      const env = await checkEnvironment()
+      const ready = Boolean(env.ytdlp && env.ffmpeg)
+      return { ok: ready, error: ready ? undefined : 'Engine installed but failed to start.' }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
 
   ipcMain.handle('dialog:selectFolder', async (_e, current?: string) => {
     if (!mainWindow) return null
@@ -122,9 +162,8 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(() => {
-  // Point the engine at the bundled binaries (falls back to PATH in dev).
-  const bins = resolveBinaries()
-  setBinaries({ ytdlp: bins.ytdlp, ffmpeg: bins.ffmpeg })
+  // Point the engine at the managed binaries (falls back to PATH in dev).
+  refreshBinaries()
 
   registerIpc()
   createWindow()

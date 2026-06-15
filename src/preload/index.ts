@@ -41,10 +41,33 @@ export type DownloadEvent =
   | { jobId: string; type: 'done' }
   | { jobId: string; type: 'error'; message: string }
 
+export interface EngineStatus {
+  ready: boolean
+  ytdlp: string | null
+  ffmpeg: string | null
+  managedInstalled: boolean
+  canInstall: boolean
+}
+
+export interface EngineProgress {
+  component: 'yt-dlp' | 'ffmpeg'
+  phase: 'download' | 'extract' | 'done'
+  received: number
+  total: number
+}
+
 const api = {
   getDefaultDownloadDir: (): Promise<string> => ipcRenderer.invoke('app:getDefaultDownloadDir'),
   checkEnv: (): Promise<{ ytdlp: string | null; ffmpeg: string | null }> =>
     ipcRenderer.invoke('env:check'),
+  checkEngine: (): Promise<EngineStatus> => ipcRenderer.invoke('engine:check'),
+  installEngine: (): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('engine:install'),
+  onEngineProgress: (cb: (p: EngineProgress) => void): (() => void) => {
+    const listener = (_e: unknown, payload: EngineProgress): void => cb(payload)
+    ipcRenderer.on('engine:progress', listener)
+    return () => ipcRenderer.removeListener('engine:progress', listener)
+  },
   selectFolder: (current?: string): Promise<string | null> =>
     ipcRenderer.invoke('dialog:selectFolder', current),
   getInfo: (url: string): Promise<{ ok: boolean; info?: VideoInfo; error?: string }> =>

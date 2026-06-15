@@ -16,15 +16,17 @@ A slick, dark-mode desktop app for downloading YouTube **videos** and **playlist
 
 ## Requirements
 
-**End users need nothing installed.** The packaged app ships its own copies of
+**End users need nothing installed.** The installer stays small; on **first
+run** Cascade downloads its media engine —
 [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) (the download engine) and
 [**ffmpeg**/**ffprobe**](https://ffmpeg.org/) (merging, remuxing, audio
-conversion). They live in `resources/bin` inside the install and are resolved by
-absolute path at runtime — the app never touches the user's `PATH`. The title
-bar shows an **Engine ready** badge once they're detected.
+conversion) — into the user's app-data folder (`%APPDATA%/cascade-downloader/bin`),
+about a 120 MB one-time download. A friendly setup screen shows the progress, and
+the binaries are resolved by absolute path at runtime — the app never touches the
+user's `PATH`.
 
-> For development the app falls back to `yt-dlp` / `ffmpeg` on your `PATH` if you
-> haven't run `pnpm fetch:bin` yet, so you can iterate without bundling.
+> In development the app falls back to `yt-dlp` / `ffmpeg` on your `PATH` if they
+> exist, so the setup screen is skipped and you can iterate without downloading.
 
 ## Development
 
@@ -34,7 +36,7 @@ pnpm dev
 ```
 
 This project uses **pnpm**. The repo pins a hoisted node-linker (`.npmrc`) so
-electron-builder can package native dependencies correctly.
+electron-builder can package dependencies correctly.
 
 ## Build (Windows installer)
 
@@ -42,12 +44,10 @@ electron-builder can package native dependencies correctly.
 pnpm build:win
 ```
 
-This runs `pnpm fetch:bin` (downloads yt-dlp + copies ffmpeg/ffprobe into
-`resources/bin`), builds the app, and produces a self-contained NSIS installer
-in `release/`. The installer bundles the binaries, so the result runs on a clean
-machine with nothing else installed.
+Builds the app and produces a small NSIS installer in `release/`. The engine is
+fetched on first run, not bundled, so the installer stays lightweight.
 
-- `pnpm fetch:bin` — gather the bundled binaries on their own.
+- `pnpm make:icon` — regenerate the app icon (`build/icon.ico`, `resources/icon.png`).
 - `pnpm build:dir` — produce an unpacked `release/win-unpacked/` build (no installer) for quick testing.
 
 ## Tech stack
@@ -58,12 +58,14 @@ machine with nothing else installed.
 | UI          | React 18, TypeScript, Tailwind CSS, shadcn/ui       |
 | Icons       | lucide-react                                        |
 | Package mgr | pnpm                                                |
-| Engine      | bundled yt-dlp + ffmpeg/ffprobe                     |
+| Engine      | yt-dlp + ffmpeg/ffprobe (downloaded on first run)   |
 | Packaging   | electron-builder (NSIS)                             |
 
 ## How it works
 
-The renderer (React) sends download requests over a typed `contextBridge` API to the Electron main process, which spawns the **bundled** `yt-dlp` with the appropriate arguments and streams parsed progress back to the UI. yt-dlp handles the actual downloading and hands off to the bundled `ffmpeg` for any format conversion or audio extraction. Binary paths are resolved by `src/main/binaries.ts` — bundled copies under `resources/bin` in production, with a `PATH` fallback in development.
+The renderer (React) sends download requests over a typed `contextBridge` API to the Electron main process, which spawns `yt-dlp` with the appropriate arguments and streams parsed progress back to the UI. yt-dlp handles the actual downloading and hands off to `ffmpeg` for any format conversion or audio extraction.
+
+`src/main/engine.ts` manages the engine: on first run it downloads yt-dlp and ffmpeg into the app-data folder (with a `PATH` fallback in development) and resolves them by absolute path. The first-run download is driven by `SetupScreen` in the renderer.
 
 > Download content you have the rights to. Respect YouTube's Terms of Service and applicable copyright law.
 

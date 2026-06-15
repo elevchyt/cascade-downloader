@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Inbox, Trash2 } from 'lucide-react'
+import { Inbox, Trash2, Loader2 } from 'lucide-react'
 import { TitleBar } from '@/components/TitleBar'
+import { SetupScreen } from '@/components/SetupScreen'
 import { DownloadForm, type StartConfig } from '@/components/DownloadForm'
 import { QueueItem } from '@/components/QueueItem'
 import { Button } from '@/components/ui/button'
@@ -20,18 +21,34 @@ function makeId(): string {
   return `job_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }
 
+interface EngineGate {
+  ready: boolean
+  canInstall: boolean
+}
+
 function App(): React.JSX.Element {
   const [env, setEnv] = useState<{ ytdlp: string | null; ffmpeg: string | null } | null>(null)
+  const [gate, setGate] = useState<'checking' | 'setup' | 'ready'>('checking')
+  const [engineStatus, setEngineStatus] = useState<EngineGate>({ ready: false, canInstall: true })
   const [outputDir, setOutputDir] = useState('')
   const [jobs, setJobs] = useState<Job[]>([])
   const jobsRef = useRef<Job[]>([])
   jobsRef.current = jobs
 
-  // Boot: load environment status + default download directory.
+  // Boot: verify the engine (yt-dlp + ffmpeg) is available before showing the app.
   useEffect(() => {
-    window.cascade.checkEnv().then(setEnv)
     window.cascade.getDefaultDownloadDir().then(setOutputDir)
+    window.cascade.checkEngine().then((s) => {
+      setEngineStatus({ ready: s.ready, canInstall: s.canInstall })
+      setEnv({ ytdlp: s.ytdlp, ffmpeg: s.ffmpeg })
+      setGate(s.ready ? 'ready' : 'setup')
+    })
   }, [])
+
+  function handleEngineReady(): void {
+    window.cascade.checkEngine().then((s) => setEnv({ ytdlp: s.ytdlp, ffmpeg: s.ffmpeg }))
+    setGate('ready')
+  }
 
   // Subscribe to download progress events from the main process.
   useEffect(() => {
@@ -136,6 +153,18 @@ function App(): React.JSX.Element {
     ['downloading', 'processing', 'queued'].includes(j.status)
   ).length
   const hasFinished = jobs.some((j) => ['done', 'error', 'cancelled'].includes(j.status))
+
+  if (gate === 'checking') {
+    return (
+      <div className="app-backdrop flex h-screen w-screen items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>
+    )
+  }
+
+  if (gate === 'setup') {
+    return <SetupScreen status={engineStatus} onReady={handleEngineReady} />
+  }
 
   return (
     <div className="app-backdrop flex h-screen flex-col overflow-hidden">
