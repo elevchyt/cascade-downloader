@@ -15,20 +15,11 @@ mkdirSync(join(root, 'build'), { recursive: true })
 mkdirSync(join(root, 'resources'), { recursive: true })
 
 // ---------- geometry (designed in a 256x256 space) ----------
-const TOP = [250, 99, 99] // #fa6363
-const BOT = [209, 26, 42] // #d11a2a
+// Matches the in-app title-bar mark: solid primary-red rounded tile with the
+// lucide "download" glyph (stroked arrow into a tray) in white.
+const BG = [239, 68, 68] // #ef4444  (Tailwind primary / bg-primary)
+const TILE_RADIUS = 56
 
-function lerp(a, b, t) {
-  return a + (b - a) * t
-}
-function gradient(y) {
-  const t = Math.max(0, Math.min(1, y / 256))
-  return [
-    Math.round(lerp(TOP[0], BOT[0], t)),
-    Math.round(lerp(TOP[1], BOT[1], t)),
-    Math.round(lerp(TOP[2], BOT[2], t))
-  ]
-}
 function inRoundRect(x, y, x0, y0, x1, y1, r) {
   if (x < x0 || x > x1 || y < y0 || y > y1) return false
   const cx = x < x0 + r ? x0 + r : x > x1 - r ? x1 - r : x
@@ -37,24 +28,41 @@ function inRoundRect(x, y, x0, y0, x1, y1, r) {
   const dy = y - cy
   return dx * dx + dy * dy <= r * r
 }
-function edge(ax, ay, bx, by, px, py) {
-  return (ax - px) * (by - py) - (bx - px) * (ay - py)
-}
-function inTri(px, py, ax, ay, bx, by, cx, cy) {
-  const d1 = edge(ax, ay, bx, by, px, py)
-  const d2 = edge(bx, by, cx, cy, px, py)
-  const d3 = edge(cx, cy, ax, ay, px, py)
-  const neg = d1 < 0 || d2 < 0 || d3 < 0
-  const pos = d1 > 0 || d2 > 0 || d3 > 0
-  return !(neg && pos)
+
+// lucide draws on a 24x24 grid with stroke-width 2 and round caps/joins.
+// Map a lucide coordinate into icon space, centered, scaled by S.
+const S = 7
+const HALF = S // stroke half-width (lucide stroke-width 2 -> 1 unit each side)
+const L = (x, y) => [128 + (x - 12) * S, 128 + (y - 12) * S]
+
+// lucide "download": tray (with rounded bottom corners) + chevron + shaft.
+const POLYLINES = [
+  [L(21, 15), L(21, 19), L(20.41, 20.41), L(19, 21), L(5, 21), L(3.59, 20.41), L(3, 19), L(3, 15)],
+  [L(7, 10), L(12, 15), L(17, 10)],
+  [L(12, 3), L(12, 15)]
+]
+
+function segDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax
+  const dy = by - ay
+  const l2 = dx * dx + dy * dy
+  let t = l2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0
+  t = Math.max(0, Math.min(1, t))
+  const cx = ax + t * dx
+  const cy = ay + t * dy
+  return Math.hypot(px - cx, py - cy)
 }
 
-// White "download" mark: arrow shaft + head over a base tray.
+// Inside the stroked glyph if within HALF of any segment (round caps + joins).
 function inGlyph(x, y) {
-  const shaft = inRoundRect(x, y, 114, 56, 142, 150, 10)
-  const head = inTri(x, y, 90, 132, 166, 132, 128, 192)
-  const tray = inRoundRect(x, y, 74, 198, 182, 216, 9)
-  return shaft || head || tray
+  for (const line of POLYLINES) {
+    for (let i = 0; i < line.length - 1; i++) {
+      if (segDist(x, y, line[i][0], line[i][1], line[i + 1][0], line[i + 1][1]) <= HALF) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 // ---------- render (supersampled) ----------
@@ -68,11 +76,13 @@ function renderBig() {
       const X = (px + 0.5) / F
       const Y = (py + 0.5) / F
       const i = (py * BIG + px) * 4
-      if (!inRoundRect(X, Y, 0, 0, 256, 256, 56)) {
+      if (!inRoundRect(X, Y, 0, 0, 256, 256, TILE_RADIUS)) {
         buf[i + 3] = 0
         continue
       }
-      let [r, g, b] = gradient(Y)
+      let r = BG[0]
+      let g = BG[1]
+      let b = BG[2]
       if (inGlyph(X, Y)) {
         r = 255
         g = 255
@@ -184,17 +194,12 @@ function encodeICO(images) {
 
 // ---------- SVG source (for reference) ----------
 const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fa6363"/>
-      <stop offset="1" stop-color="#d11a2a"/>
-    </linearGradient>
-  </defs>
-  <rect x="0" y="0" width="256" height="256" rx="56" fill="url(#g)"/>
-  <g fill="#fff">
-    <rect x="114" y="56" width="28" height="94" rx="10"/>
-    <path d="M90 132 H166 L128 192 Z"/>
-    <rect x="74" y="198" width="108" height="18" rx="9"/>
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="#ef4444"/>
+  <g transform="translate(128 128) scale(7) translate(-12 -12)"
+     fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+    <polyline points="7 10 12 15 17 10"/>
+    <line x1="12" y1="3" x2="12" y2="15"/>
   </g>
 </svg>
 `
