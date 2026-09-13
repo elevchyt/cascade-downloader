@@ -2,9 +2,15 @@ import { app } from 'electron'
 import { createWriteStream, existsSync, promises as fsp } from 'fs'
 import { join } from 'path'
 import { get } from 'https'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
 import extract from 'extract-zip'
 
+const execFileAsync = promisify(execFile)
+
 const isWin = process.platform === 'win32'
+const isLinux = process.platform === 'linux'
+const linuxArch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null
 const exe = (name: string): string => (isWin ? `${name}.exe` : name)
 
 /** The managed engine lives in the user's writable app-data folder. */
@@ -24,8 +30,8 @@ export const enginePaths = {
   }
 }
 
-/** Managed install requires Windows binaries we know how to fetch + unpack. */
-export const managedInstallSupported = isWin
+/** Managed install requires prebuilt binaries we know how to fetch + unpack. */
+export const managedInstallSupported = isWin || (isLinux && linuxArch !== null)
 
 export interface ResolvedBinaries {
   ytdlp: string
@@ -54,10 +60,22 @@ export function isManagedInstalled(): boolean {
   return existsSync(enginePaths.ytdlp) && existsSync(enginePaths.ffmpeg)
 }
 
-const YT_DLP_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
-// gyan.dev "essentials" build: ~109 MB, includes libmp3lame / libopus / libvorbis
-// (everything our audio conversions need) and ffmpeg + ffprobe.
-const FFMPEG_ZIP_URL = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
+const YT_DLP_BASE = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/'
+
+// Per-platform download sources. Windows: yt-dlp.exe + the gyan.dev "essentials"
+// zip (~109 MB). Linux: the standalone yt-dlp_linux build (no Python required) +
+// John Van Sickle's static ffmpeg tarball (~40 MB). Both ffmpeg builds include
+// libmp3lame / libopus / libvorbis (everything our audio conversions need) and
+// ffmpeg + ffprobe.
+const SOURCES = isWin
+  ? {
+      ytdlp: YT_DLP_BASE + 'yt-dlp.exe',
+      ffmpeg: 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
+    }
+  : {
+      ytdlp: YT_DLP_BASE + (linuxArch === 'arm64' ? 'yt-dlp_linux_aarch64' : 'yt-dlp_linux'),
+      ffmpeg: `https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${linuxArch === 'arm64' ? 'arm64' : 'amd64'}-static.tar.xz`
+    }
 
 export interface InstallProgress {
   component: 'yt-dlp' | 'ffmpeg'
@@ -119,43 +137,54 @@ async function findFile(dir: string, name: string): Promise<string | null> {
 }
 
 /**
- * Download the media engine into app-data. Windows only (the managed path);
+ * Download the media engine into app-data. Windows and Linux (x64 / arm64) only;
  * other platforms fall back to PATH and never reach here.
  */
 export async function installEngine(onProgress: ProgressFn): Promise<void> {
   if (!managedInstallSupported) {
-    throw new Error('Automatic engine install is only supported on Windows.')
+    throw new Error('Automatic engine install is only supported on Windows and Linux.')
   }
   const dir = engineDir()
   await fsp.mkdir(dir, { recursive: true })
 
   // 1) yt-dlp — a single self-contained executable (no Python required).
   const ytTmp = join(dir, 'yt-dlp.download')
-  await download(YT_DLP_URL, ytTmp, (received, total) =>
+  await download(SOURCES.ytdlp, ytTmp, (received, total) =>
     onProgress({ component: 'yt-dlp', phase: 'download', received, total })
   )
   await fsp.rename(ytTmp, enginePaths.ytdlp)
+  if (!isWin) await fsp.chmod(enginePaths.ytdlp, 0o755)
   onProgress({ component: 'yt-dlp', phase: 'done', received: 1, total: 1 })
 
-  // 2) ffmpeg + ffprobe — shipped as a zip we extract.
-  const zipPath = join(dir, 'ffmpeg.zip')
-  await download(FFMPEG_ZIP_URL, zipPath, (received, total) =>
+  // 2) ffmpeg + ffprobe — shipped as an archive we extract (zip on Windows,
+  // tar.xz on Linux, unpacked with the system tar).
+  const archivePath = join(dir, isWin ? 'ffmpeg.zip' : 'ffmpeg.tar.xz')
+  await download(SOURCES.ffmpeg, archivePath, (received, total) =>
     onProgress({ component: 'ffmpeg', phase: 'download', received, total })
   )
   onProgress({ component: 'ffmpeg', phase: 'extract', received: 0, total: 1 })
 
   const extractDir = join(dir, '_ffmpeg_extract')
   await fsp.rm(extractDir, { recursive: true, force: true })
-  await extract(zipPath, { dir: extractDir })
+  if (isWin) {
+    await extract(archivePath, { dir: extractDir })
+  } else {
+    await fsp.mkdir(extractDir, { recursive: true })
+    await execFileAsync('tar', ['-xJf', archivePath, '-C', extractDir])
+  }
 
   const ffmpegSrc = await findFile(extractDir, exe('ffmpeg'))
   const ffprobeSrc = await findFile(extractDir, exe('ffprobe'))
   if (!ffmpegSrc) throw new Error('ffmpeg executable not found in downloaded archive.')
   await fsp.copyFile(ffmpegSrc, enginePaths.ffmpeg)
   if (ffprobeSrc) await fsp.copyFile(ffprobeSrc, enginePaths.ffprobe)
+  if (!isWin) {
+    await fsp.chmod(enginePaths.ffmpeg, 0o755)
+    if (ffprobeSrc) await fsp.chmod(enginePaths.ffprobe, 0o755)
+  }
 
   // Cleanup temp artifacts.
   await fsp.rm(extractDir, { recursive: true, force: true })
-  await fsp.rm(zipPath, { force: true })
+  await fsp.rm(archivePath, { force: true })
   onProgress({ component: 'ffmpeg', phase: 'done', received: 1, total: 1 })
 }

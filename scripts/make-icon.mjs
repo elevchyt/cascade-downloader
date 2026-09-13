@@ -3,6 +3,7 @@
 // supersampled for anti-aliasing, and emits:
 //   - build/icon.ico        (multi-size, for electron-builder / the .exe)
 //   - resources/icon.png    (256px, for the window / taskbar)
+//   - build/icon.png        (512px, for the Linux AppImage / desktop entry)
 //   - build/icon.svg        (vector source, for reference)
 
 import { deflateSync } from 'zlib'
@@ -66,7 +67,7 @@ function inGlyph(x, y) {
 }
 
 // ---------- render (supersampled) ----------
-const BIG = 768 // divisible by every target size -> exact box downscale
+const BIG = 1536 // divisible by every target size -> exact box downscale
 const F = BIG / 256
 
 function renderBig() {
@@ -208,11 +209,14 @@ const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" vi
 const SIZES = [16, 24, 32, 48, 64, 128, 256]
 const big = renderBig()
 const images = SIZES.map((size) => ({ size, png: encodePNG(size, downsample(big, size)) }))
+const linuxPng = encodePNG(512, downsample(big, 512))
 
 writeFileSync(join(root, 'build', 'icon.ico'), encodeICO(images))
 writeFileSync(join(root, 'resources', 'icon.png'), images.find((i) => i.size === 256).png)
+writeFileSync(join(root, 'build', 'icon.png'), linuxPng)
 writeFileSync(join(root, 'build', 'icon.svg'), SVG)
 
 console.log('✓ build/icon.ico')
 console.log('✓ resources/icon.png')
+console.log('✓ build/icon.png')
 console.log('✓ build/icon.svg')

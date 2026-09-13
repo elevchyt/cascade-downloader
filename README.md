@@ -20,8 +20,9 @@ A slick, dark-mode desktop app for downloading YouTube **videos** and **playlist
 run** Cascade downloads its media engine —
 [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) (the download engine) and
 [**ffmpeg**/**ffprobe**](https://ffmpeg.org/) (merging, remuxing, audio
-conversion) — into the user's app-data folder (`%APPDATA%/cascade-downloader/bin`),
-about a 120 MB one-time download. A friendly setup screen shows the progress, and
+conversion) — into the user's app-data folder (`%APPDATA%/cascade-downloader/bin`
+on Windows, `~/.config/cascade-downloader/bin` on Linux), a one-time download of
+about 120 MB (~80 MB on Linux). A friendly setup screen shows the progress, and
 the binaries are resolved by absolute path at runtime — the app never touches the
 user's `PATH`.
 
@@ -35,7 +36,7 @@ pnpm install
 pnpm dev
 ```
 
-This project uses **pnpm**. The repo pins a hoisted node-linker (`.npmrc`) so
+This project uses **pnpm**. The repo pins a hoisted node-linker (`pnpm-workspace.yaml`) so
 electron-builder can package dependencies correctly.
 
 ## Build (Windows installer)
@@ -47,8 +48,19 @@ pnpm build:win
 Builds the app and produces a small NSIS installer in `release/`. The engine is
 fetched on first run, not bundled, so the installer stays lightweight.
 
-- `pnpm make:icon` — regenerate the app icon (`build/icon.ico`, `resources/icon.png`).
+- `pnpm make:icon` — regenerate the app icon (`build/icon.ico`, `build/icon.png`, `resources/icon.png`).
 - `pnpm build:dir` — produce an unpacked `release/win-unpacked/` build (no installer) for quick testing.
+
+## Build (Linux AppImage)
+
+```bash
+pnpm build:linux
+```
+
+Produces a portable `release/Cascade-<version>-x86_64.AppImage`. On first run the
+engine is fetched from the standalone `yt-dlp_linux` build and a static FFmpeg
+build ([johnvansickle.com](https://johnvansickle.com/ffmpeg/)), unpacked with the
+system `tar`.
 
 ## Tech stack
 
@@ -59,7 +71,7 @@ fetched on first run, not bundled, so the installer stays lightweight.
 | Icons       | lucide-react                                        |
 | Package mgr | pnpm                                                |
 | Engine      | yt-dlp + ffmpeg/ffprobe (downloaded on first run)   |
-| Packaging   | electron-builder (NSIS)                             |
+| Packaging   | electron-builder (NSIS, AppImage)                   |
 
 ## How it works
 

@@ -1,0 +1,13 @@
+# electron-builder needs a flat, hoisted node_modules to package dependencies
+# correctly under pnpm.
+nodeLinker: hoisted
+
+# Allow build/install scripts for these packages (pnpm blocks them by default).
+# electron downloads its prebuilt binary; esbuild verifies its platform binary.
+# `allowBuilds` is read by pnpm 11+, `onlyBuiltDependencies` by pnpm 10.
+allowBuilds:
+  electron: true
+  esbuild: true
+onlyBuiltDependencies:
+  - electron
+  - esbuild

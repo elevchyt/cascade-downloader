@@ -22,3 +22,12 @@ nsis:
   artifactName: ${productName}-${version}-setup.${ext}
   shortcutName: ${productName}
   createDesktopShortcut: always
+linux:
+  target:
+    - target: AppImage
+      arch:
+        - x64
+  category: AudioVideo
+  icon: build/icon.png
+  synopsis: YouTube video & playlist downloader
+  artifactName: ${productName}-${version}-${arch}.${ext}
