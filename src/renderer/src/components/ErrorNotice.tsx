@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { AlertCircle, X } from 'lucide-react'
+import { useSignIn } from '@/components/SignInDialog'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { ErrorReport } from '@/lib/types'
 
@@ -7,10 +9,18 @@ interface ErrorNoticeProps {
   error: ErrorReport
   className?: string
   onDismiss?: () => void
+  /** Runs again once the user has chosen a YouTube sign-in. */
+  onRetry?: () => void
 }
 
 /** An error in plain words, with the raw output and ways to report it one click away. */
-export function ErrorNotice({ error, className, onDismiss }: ErrorNoticeProps): React.JSX.Element {
+export function ErrorNotice({
+  error,
+  className,
+  onDismiss,
+  onRetry
+}: ErrorNoticeProps): React.JSX.Element {
+  const openSignIn = useSignIn()
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
 
@@ -33,6 +43,16 @@ export function ErrorNotice({ error, className, onDismiss }: ErrorNoticeProps): 
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
       <div className="min-w-0 flex-1">
         <p className="whitespace-pre-wrap break-words">{error.message}</p>
+        {error.needsSignIn && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-2"
+            onClick={() => openSignIn(onRetry)}
+          >
+            Use my YouTube sign-in
+          </Button>
+        )}
         {open && (
           <pre className="mt-2 max-h-40 select-text overflow-auto whitespace-pre-wrap break-all rounded-md bg-black/40 p-2 text-[11px] leading-relaxed text-muted-foreground">
             {error.details}

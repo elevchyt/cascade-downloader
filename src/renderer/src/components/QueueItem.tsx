@@ -182,7 +182,11 @@ export function QueueItem({
           )}
 
           {job.status === 'error' && job.error && (
-            <ErrorNotice className="mt-2 p-2 text-xs" error={job.error} />
+            <ErrorNotice
+              className="mt-2 p-2 text-xs"
+              error={job.error}
+              onRetry={() => onRetry(job)}
+            />
           )}
         </div>
       </div>

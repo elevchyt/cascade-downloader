@@ -5,6 +5,8 @@ import { getInfo, startDownload, type DownloadOptions, type RunningDownload } fr
 import { checkEngine, cleanStaging, installEngine, updateYtdlp } from './engine'
 import { toReport, type ErrorReport } from './errors'
 import { log, logPath } from './logger'
+import { resetRoute } from './route'
+import { getSignIn, setSignInBrowser } from './signin'
 import {
   checkForUpdate,
   downloadUpdate,
@@ -134,6 +136,12 @@ function registerIpc(): void {
     return shell.openExternal(`${ISSUES_URL}?${query}`)
   })
   ipcMain.on('report:renderer', (_e, details: string) => log.error('Interface error:', details))
+
+  ipcMain.handle('signin:get', () => getSignIn())
+  ipcMain.handle('signin:set', (_e, browser: string | null) => {
+    resetRoute()
+    return setSignInBrowser(browser)
+  })
 
   ipcMain.handle('updater:get', () => getUpdateState())
   ipcMain.handle('updater:download', () => downloadUpdate())

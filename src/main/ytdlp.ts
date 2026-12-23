@@ -1,8 +1,9 @@
-import { spawn, execFile } from 'child_process'
+import { spawn, execFile, type ChildProcess } from 'child_process'
 import { promisify } from 'util'
 import { binaryPath, childEnv, engineDir, managedInstallSupported } from './engine'
-import { toReport, type ErrorReport } from './errors'
+import { signInReason, toReport, type ErrorReport } from './errors'
 import { log } from './logger'
+import { RouteFinder } from './route'
 
 const execFileAsync = promisify(execFile)
 
@@ -58,7 +59,23 @@ function ytThumb(id: string): string {
 
 /** Fetch metadata for a URL (single video or playlist) without downloading. */
 export async function getInfo(url: string): Promise<VideoInfo> {
-  const args = [...baseArgs(), '-J', '--flat-playlist', '--no-warnings', '--', url]
+  const route = new RouteFinder(url)
+  for (;;) {
+    try {
+      const info = await readInfo(url, route.args())
+      route.succeeded()
+      return info
+    } catch (err) {
+      const output = (err as { stderr?: string }).stderr?.trim()
+      if (!output) throw err
+      const error = route.failed(output)
+      if (error !== null) throw new Error(error)
+    }
+  }
+}
+
+async function readInfo(url: string, routeArgs: string[]): Promise<VideoInfo> {
+  const args = [...baseArgs(), ...routeArgs, '-J', '--flat-playlist', '--no-warnings', '--', url]
   const { stdout } = await execFileAsync(binaryPath('yt-dlp'), args, {
     timeout: 90000,
     env: childEnv(),
@@ -142,9 +159,10 @@ function losslessArgs(format: 'wav' | 'flac', depth: AudioBitDepth): string {
   return depth === '16' ? '-c:a flac -sample_fmt s16' : '-c:a flac -sample_fmt s32'
 }
 
-export function buildArgs(opts: DownloadOptions): string[] {
+export function buildArgs(opts: DownloadOptions, routeArgs: string[] = []): string[] {
   const args: string[] = [
     ...baseArgs(),
+    ...routeArgs,
     '--newline',
     '--no-mtime',
     '--progress-template',
@@ -216,15 +234,9 @@ function parseNumber(v: string): number {
 }
 
 export function startDownload(opts: DownloadOptions, cb: DownloadCallbacks): RunningDownload {
-  const args = buildArgs(opts)
   const isWin = process.platform === 'win32'
-  const child = spawn(binaryPath('yt-dlp'), args, {
-    windowsHide: true,
-    env: childEnv(),
-    // Own process group, so cancelling also stops the ffmpeg it started.
-    detached: !isWin
-  })
-
+  const route = new RouteFinder(opts.url)
+  let child: ChildProcess
   let cancelled = false
   let settled = false
   let stderrBuf = ''
@@ -262,22 +274,6 @@ export function startDownload(opts: DownloadOptions, cb: DownloadCallbacks): Run
     cb.onLog(line)
   }
 
-  let stdoutBuf = ''
-  child.stdout.on('data', (chunk: Buffer) => {
-    stdoutBuf += chunk.toString()
-    const lines = stdoutBuf.split(/\r?\n/)
-    stdoutBuf = lines.pop() ?? ''
-    for (const l of lines) handleLine(l)
-  })
-
-  child.stderr.on('data', (chunk: Buffer) => {
-    const text = chunk.toString()
-    stderrBuf += text
-    for (const l of text.split(/\r?\n/)) {
-      if (l.trim()) cb.onLog(l.trim())
-    }
-  })
-
   const fail = (err: unknown): void => {
     if (settled || cancelled) return
     settled = true
@@ -285,31 +281,67 @@ export function startDownload(opts: DownloadOptions, cb: DownloadCallbacks): Run
     cb.onError(toReport(err, `Download failed: ${opts.url}`))
   }
 
-  child.on('error', fail)
+  const run = (): void => {
+    let stdoutBuf = ''
+    stderrBuf = ''
+    const proc = spawn(binaryPath('yt-dlp'), buildArgs(opts, route.args()), {
+      windowsHide: true,
+      env: childEnv(),
+      // Own process group, so cancelling also stops the ffmpeg it started.
+      detached: !isWin
+    })
+    child = proc
 
-  child.on('close', (code) => {
-    if (stdoutBuf.trim()) handleLine(stdoutBuf)
-    // Stopped by the user — the renderer already shows "Cancelled".
-    if (cancelled || settled) return
-    if (code === 0) {
-      settled = true
-      cb.onDone(0)
-      return
-    }
-    const output = stderrBuf.trim() || `yt-dlp exited with code ${code}`
-    const skipped = output.split(/\r?\n/).filter((l) => l.startsWith('ERROR:')).length
-    // With --ignore-errors the rest of the playlist has been downloaded.
-    if (opts.downloadPlaylist && finishedItems > 0 && skipped > 0) {
-      settled = true
-      log.warn(`Playlist finished with errors: ${opts.url}\n${output}`)
-      cb.onError({
-        message: `Finished, but ${skipped} playlist ${skipped === 1 ? 'video' : 'videos'} could not be downloaded.`,
-        details: toReport(output, `Playlist: ${opts.url}`).details
-      })
-      return
-    }
-    fail(output)
-  })
+    proc.stdout.on('data', (chunk: Buffer) => {
+      stdoutBuf += chunk.toString()
+      const lines = stdoutBuf.split(/\r?\n/)
+      stdoutBuf = lines.pop() ?? ''
+      for (const l of lines) handleLine(l)
+    })
+
+    proc.stderr.on('data', (chunk: Buffer) => {
+      const text = chunk.toString()
+      stderrBuf += text
+      for (const l of text.split(/\r?\n/)) {
+        if (l.trim()) cb.onLog(l.trim())
+      }
+    })
+
+    proc.on('error', fail)
+
+    proc.on('close', (code) => {
+      if (stdoutBuf.trim()) handleLine(stdoutBuf)
+      // Stopped by the user — the renderer already shows "Cancelled".
+      if (cancelled || settled) return
+      if (code === 0) {
+        settled = true
+        route.succeeded()
+        cb.onDone(0)
+        return
+      }
+      const output = route.failed(stderrBuf.trim() || `yt-dlp exited with code ${code}`)
+      if (output === null) {
+        cb.onStage('YouTube refused, trying another way…')
+        // Playlist videos that are already on disk are skipped.
+        run()
+        return
+      }
+      const skipped = output.split(/\r?\n/).filter((l) => l.startsWith('ERROR:')).length
+      // With --ignore-errors the rest of the playlist has been downloaded.
+      if (opts.downloadPlaylist && finishedItems > 0 && skipped > 0) {
+        settled = true
+        log.warn(`Playlist finished with errors: ${opts.url}\n${output}`)
+        cb.onError({
+          message: `Finished, but ${skipped} playlist ${skipped === 1 ? 'video' : 'videos'} could not be downloaded.`,
+          details: toReport(output, `Playlist: ${opts.url}`).details,
+          needsSignIn: signInReason(output) !== null
+        })
+        return
+      }
+      fail(output)
+    })
+  }
+  run()
 
   return {
     cancel: (): void => {

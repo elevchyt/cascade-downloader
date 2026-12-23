@@ -39,6 +39,14 @@ On launch, Cascade checks this repo's
 before downloading or installing a new version. Version 1.0.0 has no updater, so
 it has to be replaced by hand once.
 
+## When YouTube asks if you're a bot
+
+YouTube sometimes distrusts a connection. Cascade first tries again over IPv4. If
+that is not enough, choose **Use my YouTube sign-in** and pick a browser where you
+are signed in to YouTube. The sign-in is used only when YouTube asks for one, and is
+only sent to YouTube. On Windows this works with Firefox only, because Chrome-based
+browsers do not let other apps read their sign-in.
+
 ## When something goes wrong
 
 Errors are shown in plain language, with **Show details**, **Copy details**,

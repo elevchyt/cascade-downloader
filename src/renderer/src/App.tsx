@@ -5,11 +5,12 @@ import { SetupScreen } from '@/components/SetupScreen'
 import { DownloadForm, type StartConfig } from '@/components/DownloadForm'
 import { QueueItem } from '@/components/QueueItem'
 import { ErrorNotice } from '@/components/ErrorNotice'
+import { SignInContext, SignInDialog } from '@/components/SignInDialog'
 import { UpdateDialog } from '@/components/UpdateDialog'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import type { EngineStatus, ErrorReport, Job, UpdateState } from '@/lib/types'
+import type { EngineStatus, ErrorReport, Job, SignInState, UpdateState } from '@/lib/types'
 
 const CONVERTING_STAGES = [
   'Converting audio',
@@ -32,6 +33,8 @@ function App(): React.JSX.Element {
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [showUpdate, setShowUpdate] = useState(false)
   const [appError, setAppError] = useState<ErrorReport | null>(null)
+  const [signIn, setSignIn] = useState<SignInState | null>(null)
+  const [signInRequest, setSignInRequest] = useState<{ retry?: () => void } | null>(null)
   const [outputDir, setOutputDir] = useState('')
   const [jobs, setJobs] = useState<Job[]>([])
 
@@ -72,6 +75,7 @@ function App(): React.JSX.Element {
 
   // Boot: verify the engine is available before showing the app.
   useEffect(() => {
+    void window.cascade.getSignIn().then(setSignIn)
     void window.cascade.getDefaultDownloadDir().then(setOutputDir)
     void window.cascade.checkEngine().then((s) => {
       setEngine(s)
@@ -134,6 +138,21 @@ function App(): React.JSX.Element {
     })
     return unsub
   }, [])
+
+  const openSignIn = useCallback((retry?: () => void) => {
+    // Look again: a browser may have been installed since launch.
+    void window.cascade.getSignIn().then((s) => {
+      setSignIn(s)
+      setSignInRequest({ retry })
+    })
+  }, [])
+
+  async function handleSaveSignIn(browser: string | null): Promise<void> {
+    const retry = signInRequest?.retry
+    setSignInRequest(null)
+    setSignIn(await window.cascade.setSignIn(browser))
+    if (browser) retry?.()
+  }
 
   async function handlePickFolder(): Promise<void> {
     const dir = await window.cascade.selectFolder(outputDir)
@@ -215,6 +234,13 @@ function App(): React.JSX.Element {
           onClose={() => setShowUpdate(false)}
         />
       )}
+      {signInRequest && signIn && (
+        <SignInDialog
+          state={signIn}
+          onSave={handleSaveSignIn}
+          onClose={() => setSignInRequest(null)}
+        />
+      )}
       {appError && (
         <ErrorNotice
           className="fixed bottom-4 right-4 z-50 w-96 bg-card shadow-2xl"
@@ -244,82 +270,87 @@ function App(): React.JSX.Element {
   }
 
   return (
-    <div className="app-backdrop flex h-screen flex-col overflow-hidden">
-      <TitleBar
-        update={update}
-        onShowUpdate={() => setShowUpdate(true)}
-        engineUpdate={engineUpdate}
-      />
-      {overlays}
+    <SignInContext.Provider value={openSignIn}>
+      <div className="app-backdrop flex h-screen flex-col overflow-hidden">
+        <TitleBar
+          update={update}
+          onShowUpdate={() => setShowUpdate(true)}
+          engineUpdate={engineUpdate}
+        />
+        {overlays}
 
-      <div className="grid flex-1 grid-cols-[minmax(420px,1fr)_minmax(380px,1.05fr)] gap-5 overflow-hidden p-5 pt-1">
-        {/* Left: configure a download */}
-        <Card className="overflow-hidden">
-          <ScrollArea className="h-full">
-            <div className="p-6">
-              <h2 className="mb-1 text-base font-semibold">New download</h2>
-              <p className="mb-5 text-sm text-muted-foreground">
-                Single videos or whole playlists — video or audio-only.
-              </p>
-              <DownloadForm
-                outputDir={outputDir}
-                onPickFolder={handlePickFolder}
-                onStart={(config) => handleStart(config)}
-              />
-            </div>
-          </ScrollArea>
-        </Card>
-
-        {/* Right: the queue */}
-        <Card className="flex flex-col overflow-hidden">
-          <div className="flex items-center justify-between border-b border-border/70 px-5 py-4">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold">Queue</h2>
-              {activeCount > 0 && (
-                <span className="rounded-full bg-primary/15 px-2 py-0.5 text-xs font-medium text-primary">
-                  {activeCount} active
-                </span>
-              )}
-            </div>
-            {hasFinished && (
-              <Button variant="ghost" size="sm" onClick={clearFinished}>
-                <Trash2 className="h-4 w-4" />
-                Clear finished
-              </Button>
-            )}
-          </div>
-
-          {jobs.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-secondary/60">
-                <Inbox className="h-7 w-7 text-muted-foreground" />
-              </div>
-              <div>
-                <p className="text-sm font-medium">No downloads yet</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Paste a link and hit download to get started.
+        <div className="grid flex-1 grid-cols-[minmax(420px,1fr)_minmax(380px,1.05fr)] gap-5 overflow-hidden p-5 pt-1">
+          {/* Left: configure a download */}
+          <Card className="overflow-hidden">
+            <ScrollArea className="h-full">
+              <div className="p-6">
+                <h2 className="mb-1 text-base font-semibold">New download</h2>
+                <p className="mb-5 text-sm text-muted-foreground">
+                  Single videos or whole playlists — video or audio-only.
                 </p>
-              </div>
-            </div>
-          ) : (
-            <ScrollArea className="flex-1">
-              <div className="space-y-2.5 p-4">
-                {jobs.map((job) => (
-                  <QueueItem
-                    key={job.id}
-                    job={job}
-                    onCancel={handleCancel}
-                    onRemove={handleRemove}
-                    onRetry={handleRetry}
-                    onOpenFolder={(dir) => window.cascade.openFolder(dir)}
-                  />
-                ))}
+                <DownloadForm
+                  outputDir={outputDir}
+                  signInLabel={
+                    signIn?.available.find((b) => b.id === signIn.browser)?.label ?? null
+                  }
+                  onPickFolder={handlePickFolder}
+                  onStart={(config) => handleStart(config)}
+                />
               </div>
             </ScrollArea>
-          )}
-        </Card>
+          </Card>
+
+          {/* Right: the queue */}
+          <Card className="flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border/70 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold">Queue</h2>
+                {activeCount > 0 && (
+                  <span className="rounded-full bg-primary/15 px-2 py-0.5 text-xs font-medium text-primary">
+                    {activeCount} active
+                  </span>
+                )}
+              </div>
+              {hasFinished && (
+                <Button variant="ghost" size="sm" onClick={clearFinished}>
+                  <Trash2 className="h-4 w-4" />
+                  Clear finished
+                </Button>
+              )}
+            </div>
+
+            {jobs.length === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-secondary/60">
+                  <Inbox className="h-7 w-7 text-muted-foreground" />
+                </div>
+                <div>
+                  <p className="text-sm font-medium">No downloads yet</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Paste a link and hit download to get started.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <ScrollArea className="flex-1">
+                <div className="space-y-2.5 p-4">
+                  {jobs.map((job) => (
+                    <QueueItem
+                      key={job.id}
+                      job={job}
+                      onCancel={handleCancel}
+                      onRemove={handleRemove}
+                      onRetry={handleRetry}
+                      onOpenFolder={(dir) => window.cascade.openFolder(dir)}
+                    />
+                  ))}
+                </div>
+              </ScrollArea>
+            )}
+          </Card>
+        </div>
       </div>
-    </div>
+    </SignInContext.Provider>
   )
 }
 

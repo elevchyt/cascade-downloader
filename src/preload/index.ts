@@ -45,6 +45,12 @@ export type DownloadEvent =
 export interface ErrorReport {
   message: string
   details: string
+  needsSignIn?: boolean
+}
+
+export interface SignInState {
+  browser: string | null
+  available: { id: string; label: string }[]
 }
 
 export type ComponentKey = 'yt-dlp' | 'ffmpeg' | 'deno'
@@ -87,6 +93,9 @@ const api = {
     ipcRenderer.invoke('engine:install'),
   updateEngine: (): Promise<boolean> => ipcRenderer.invoke('engine:update'),
   onEngineProgress: (cb: (p: EngineProgress) => void) => subscribe('engine:progress', cb),
+  getSignIn: (): Promise<SignInState> => ipcRenderer.invoke('signin:get'),
+  setSignIn: (browser: string | null): Promise<SignInState> =>
+    ipcRenderer.invoke('signin:set', browser),
   getUpdate: (): Promise<UpdateState> => ipcRenderer.invoke('updater:get'),
   downloadUpdate: (): Promise<void> => ipcRenderer.invoke('updater:download'),
   installUpdate: (): Promise<void> => ipcRenderer.invoke('updater:install'),

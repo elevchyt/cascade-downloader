@@ -3,6 +3,7 @@ export type {
   EngineProgress,
   EngineStatus,
   ErrorReport,
+  SignInState,
   UpdateState
 } from '../../../preload'
 import type { ErrorReport } from '../../../preload'

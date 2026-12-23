@@ -22,6 +22,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { ErrorNotice } from '@/components/ErrorNotice'
+import { useSignIn } from '@/components/SignInDialog'
 import { cn, formatDuration } from '@/lib/utils'
 import {
   AUDIO_BITRATES,
@@ -53,6 +54,8 @@ export interface StartConfig {
 
 interface DownloadFormProps {
   outputDir: string
+  /** Name of the browser whose YouTube sign-in may be used. */
+  signInLabel: string | null
   onPickFolder: () => void
   onStart: (config: StartConfig) => void
 }
@@ -74,9 +77,11 @@ function Field({
 
 export function DownloadForm({
   outputDir,
+  signInLabel,
   onPickFolder,
   onStart
 }: DownloadFormProps): React.JSX.Element {
+  const openSignIn = useSignIn()
   const [url, setUrl] = useState('')
   const [info, setInfo] = useState<VideoInfo | null>(null)
   const [fetching, setFetching] = useState(false)
@@ -173,7 +178,7 @@ export function DownloadForm({
       </div>
 
       {/* Preview / error */}
-      {fetchError && <ErrorNotice error={fetchError} />}
+      {fetchError && <ErrorNotice error={fetchError} onRetry={handleFetch} />}
 
       {info && (
         <div className="flex gap-3 rounded-xl border border-border bg-secondary/30 p-3">
@@ -338,6 +343,19 @@ export function DownloadForm({
           checked={embedMetadata}
           onChange={setEmbedMetadata}
         />
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <p className="text-sm font-medium">YouTube sign-in</p>
+            <p className="text-xs text-muted-foreground">
+              {signInLabel
+                ? `Uses ${signInLabel} when YouTube asks for it`
+                : 'For when YouTube asks if you’re a bot'}
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => openSignIn()}>
+            {signInLabel ? 'Change' : 'Set up'}
+          </Button>
+        </div>
       </div>
 
       {/* Output folder + action */}

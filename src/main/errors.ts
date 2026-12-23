@@ -4,10 +4,16 @@ import { redact } from './logger'
 export interface ErrorReport {
   message: string
   details: string
+  /** Signing in to YouTube could solve this. */
+  needsSignIn?: boolean
 }
 
 // First match wins, so specific causes come before generic ones.
 const KNOWN: [RegExp, string][] = [
+  [
+    /cookies? database|cookies? from .*(failed|could not)|failed to decrypt|unsupported (browser|keyring)/i,
+    'Cascade could not read the sign-in from your browser. Close that browser and try again, or choose another one.'
+  ],
   [
     /ENOTFOUND|EAI_AGAIN|ENETUNREACH|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_NETWORK_CHANGED|name resolution|getaddrinfo failed|network is unreachable/i,
     'No internet connection. Check your network and try again.'
@@ -15,7 +21,7 @@ const KNOWN: [RegExp, string][] = [
   [/ENOSPC|no space left/i, 'Your disk is full. Free up some space and try again.'],
   [
     /confirm you.{1,3}re not a bot/i,
-    'YouTube is asking this connection to prove it is not a bot. Wait a while, or try without a VPN.'
+    'YouTube wants to confirm you’re not a bot. Use your YouTube sign-in, or try again later.'
   ],
   [/confirm your age|age.restricted/i, 'This video is age-restricted and needs a signed-in account.'],
   [/private video|video is private/i, 'This video is private.'],
@@ -49,6 +55,14 @@ const KNOWN: [RegExp, string][] = [
   ]
 ]
 
+/** Why YouTube wants a signed-in user, if that is what the output says. */
+export function signInReason(raw: string): 'bot' | 'account' | null {
+  const errors = raw.split(/\r?\n/).filter((l) => l.startsWith('ERROR:')).join('\n')
+  if (/confirm you.{1,3}re not a bot/i.test(errors)) return 'bot'
+  if (/confirm your age|members.only|join this channel|private video/i.test(errors)) return 'account'
+  return null
+}
+
 function fallbackMessage(raw: string): string {
   const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
   const line = lines.filter((l) => l.startsWith('ERROR:')).at(-1) ?? lines[0] ?? 'Unknown error'
@@ -71,6 +85,7 @@ export function toReport(err: unknown, context?: string): ErrorReport {
     : KNOWN.find(([re]) => re.test(subject))?.[1]
   return {
     message: known ?? fallbackMessage(raw),
+    needsSignIn: signInReason(raw) !== null,
     details: redact([context, raw + cause].filter(Boolean).join('\n'))
   }
 }
