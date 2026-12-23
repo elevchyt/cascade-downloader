@@ -23,7 +23,7 @@ and downloads whatever is missing or broken, with a progress bar for each part:
 - [**FFmpeg**/**ffprobe**](https://ffmpeg.org/) for merging, remuxing, and audio conversion
 - [**Deno**](https://deno.com/), the JavaScript runtime yt-dlp needs for YouTube
 
-The one-time download is about 120 MB on Linux and 170 MB on Windows. Every file
+The one-time download is about 140 MB on Linux and 170 MB on Windows. Every file
 is checked against its published checksum and test-run before it is used. The
 engine lives in the app-data folder (`%APPDATA%/cascade-downloader/bin` on
 Windows, `~/.config/cascade-downloader/bin` on Linux).
@@ -74,8 +74,7 @@ pnpm build:linux
 ```
 
 Produces a portable `release/Cascade-<version>-x86_64.AppImage`. FFmpeg comes from
-the static builds at [johnvansickle.com](https://johnvansickle.com/ffmpeg/) and is
-unpacked with the system `tar` and `xz`.
+the [yt-dlp FFmpeg builds](https://github.com/yt-dlp/FFmpeg-Builds) and is unpacked with the system `tar` and `xz`.
 
 ## Publishing a release
 

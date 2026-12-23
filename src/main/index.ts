@@ -20,6 +20,8 @@ const ISSUES_URL = 'https://github.com/elevchyt/cascade-downloader/issues/new'
 const appIcon = nativeImage.createFromPath(join(__dirname, '../../resources/icon.png'))
 
 let mainWindow: BrowserWindow | null = null
+let quitting = false
+let recovered = false
 
 /** Active downloads keyed by jobId so they can be cancelled. */
 const jobs = new Map<string, RunningDownload>()
@@ -56,19 +58,29 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
-    if (details.reason === 'clean-exit') return
+    if (quitting || details.reason === 'clean-exit') return
     log.error('The window crashed:', details)
-    const choice = dialog.showMessageBoxSync({
-      type: 'error',
-      title: 'Cascade',
-      message: 'Cascade ran into a problem and its window stopped working.',
-      detail: `Reason: ${details.reason}\nLog: ${logPath()}`,
-      buttons: ['Reload', 'Quit'],
-      defaultId: 0,
-      cancelId: 1
-    })
-    if (choice === 0) mainWindow?.reload()
-    else app.quit()
+    // Killed from outside, often because the whole session is ending: a dialog
+    // would keep the app alive, so just bring the window back once.
+    if (details.reason === 'killed' && !recovered) {
+      recovered = true
+      mainWindow?.reload()
+      return
+    }
+    void dialog
+      .showMessageBox({
+        type: 'error',
+        title: 'Cascade',
+        message: 'Cascade ran into a problem and its window stopped working.',
+        detail: `Reason: ${details.reason}\nLog: ${logPath()}`,
+        buttons: ['Reload', 'Quit'],
+        defaultId: 0,
+        cancelId: 1
+      })
+      .then(({ response }) => {
+        if (response === 0) mainWindow?.reload()
+        else app.quit()
+      })
   })
 
   if (isDev && process.env['ELECTRON_RENDERER_URL']) {
@@ -227,6 +239,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  quitting = true
   for (const job of jobs.values()) job.cancel()
   jobs.clear()
 })

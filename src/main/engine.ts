@@ -53,9 +53,8 @@ export function childEnv(): NodeJS.ProcessEnv {
 interface ComponentSpec {
   key: ComponentKey
   url: string
-  /** Published checksum for `url`. */
+  /** Published SHA-256 for `url`. */
   checksumUrl: string
-  algorithm: 'sha256' | 'md5'
   archive: 'none' | 'zip' | 'tar.xz'
   binaries: string[]
   versionArg: string
@@ -65,13 +64,16 @@ interface ComponentSpec {
 
 const MB = 1024 * 1024
 const YT_DLP_BASE = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/'
+const FFMPEG_LINUX_BASE =
+  'https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download/'
 const DENO_BASE = 'https://github.com/denoland/deno/releases/latest/download/'
 
 function spec(): ComponentSpec[] {
   const ytAsset = isWin ? 'yt-dlp.exe' : isArm ? 'yt-dlp_linux_aarch64' : 'yt-dlp_linux'
+  // The GitHub build for Windows is twice the size of the gyan.dev "essentials" one.
   const ffmpegUrl = isWin
     ? 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
-    : `https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${isArm ? 'arm64' : 'amd64'}-static.tar.xz`
+    : `${FFMPEG_LINUX_BASE}ffmpeg-master-latest-${isArm ? 'linuxarm64' : 'linux64'}-gpl.tar.xz`
   const denoUrl =
     DENO_BASE +
     (isWin
@@ -82,7 +84,6 @@ function spec(): ComponentSpec[] {
       key: 'yt-dlp',
       url: YT_DLP_BASE + ytAsset,
       checksumUrl: YT_DLP_BASE + 'SHA2-256SUMS',
-      algorithm: 'sha256',
       archive: 'none',
       binaries: ['yt-dlp'],
       versionArg: '--version',
@@ -91,19 +92,17 @@ function spec(): ComponentSpec[] {
     {
       key: 'ffmpeg',
       url: ffmpegUrl,
-      checksumUrl: ffmpegUrl + (isWin ? '.sha256' : '.md5'),
-      algorithm: isWin ? 'sha256' : 'md5',
+      checksumUrl: isWin ? `${ffmpegUrl}.sha256` : `${FFMPEG_LINUX_BASE}checksums.sha256`,
       archive: isWin ? 'zip' : 'tar.xz',
       binaries: ['ffmpeg', 'ffprobe'],
       versionArg: '-version',
-      approxBytes: (isWin ? 109 : 40) * MB
+      approxBytes: (isWin ? 109 : isArm ? 52 : 62) * MB
     },
     {
       // yt-dlp needs a JavaScript runtime to solve YouTube's player challenges.
       key: 'deno',
       url: denoUrl,
       checksumUrl: denoUrl + '.sha256sum',
-      algorithm: 'sha256',
       archive: 'zip',
       binaries: ['deno'],
       versionArg: '--version',
@@ -226,7 +225,7 @@ async function fetchChecksum(c: ComponentSpec): Promise<string> {
   const asset = c.url.split('/').pop()
   // Multi-file lists are "<hash>  <name>" per line; the others hold a single hash.
   const line = text.split(/\r?\n/).find((l) => l.trim().split(/\s+/)[1] === asset)
-  const hash = (line ?? text).match(c.algorithm === 'md5' ? /\b[a-f0-9]{32}\b/i : /\b[a-f0-9]{64}\b/i)
+  const hash = (line ?? text).match(/\b[a-f0-9]{64}\b/i)
   if (!hash) throw new Error(`No checksum published for ${asset}`)
   return hash[0].toLowerCase()
 }
@@ -237,7 +236,7 @@ async function download(
   expected: string,
   onProgress: ProgressFn
 ): Promise<void> {
-  const hash = createHash(c.algorithm)
+  const hash = createHash('sha256')
   const file = createWriteStream(dest)
   // Surfaces through the write callback below; without a listener it would crash the app.
   file.on('error', () => {})
