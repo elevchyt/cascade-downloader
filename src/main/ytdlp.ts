@@ -115,10 +115,12 @@ function buildProgressTemplate(): string {
 function videoFormatSelector(container: VideoContainer, quality: string): string {
   const h = quality === 'best' ? '' : `[height<=${quality}]`
   if (container === 'mp4') {
+    // By codec, not extension: YouTube also serves AV1 as .mp4, which older players
+    // cannot open. Other codecs are only a fallback for videos without H.264.
+    const h264 = `${h}[vcodec~='^(avc|h264)']`
     return (
-      `bestvideo${h}[ext=mp4]+bestaudio[ext=m4a]/` +
-      `bestvideo${h}[vcodec^=avc]+bestaudio/` +
-      `bestvideo${h}+bestaudio/best${h}/best`
+      `bestvideo${h264}+bestaudio[ext=m4a]/bestvideo${h264}+bestaudio/best${h264}/` +
+      `bestvideo${h}+bestaudio[ext=m4a]/bestvideo${h}+bestaudio/best${h}/best`
     )
   }
   if (container === 'webm') {

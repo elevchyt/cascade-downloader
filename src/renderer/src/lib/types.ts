@@ -56,7 +56,7 @@ export interface Job {
   error: ErrorReport | null
 }
 
-export const VIDEO_QUALITIES: { value: string; label: string }[] = [
+const VIDEO_QUALITIES: { value: string; label: string }[] = [
   { value: 'best', label: 'Best available' },
   { value: '2160', label: '2160p · 4K' },
   { value: '1440', label: '1440p · 2K' },
@@ -66,6 +66,12 @@ export const VIDEO_QUALITIES: { value: string; label: string }[] = [
   { value: '360', label: '360p' },
   { value: '240', label: '240p' }
 ]
+
+/** YouTube offers H.264, which MP4 uses, only up to 1080p. */
+export const qualitiesFor = (container: VideoContainer): typeof VIDEO_QUALITIES =>
+  container === 'mp4'
+    ? VIDEO_QUALITIES.filter((q) => q.value === 'best' || Number(q.value) <= 1080)
+    : VIDEO_QUALITIES
 
 export const VIDEO_CONTAINERS: { value: VideoContainer; label: string }[] = [
   { value: 'mp4', label: 'MP4 · H.264 (most compatible)' },

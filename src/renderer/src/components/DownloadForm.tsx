@@ -27,9 +27,9 @@ import {
   AUDIO_BITRATES,
   AUDIO_FORMATS,
   VIDEO_CONTAINERS,
-  VIDEO_QUALITIES,
   bitDepthsFor,
   isLossless,
+  qualitiesFor,
   type AudioBitDepth,
   type AudioFormat,
   type DownloadMode,
@@ -107,6 +107,11 @@ export function DownloadForm({
     } else {
       setFetchError(res.error ?? { message: 'Could not read that link.', details: target })
     }
+  }
+
+  function handleContainer(next: VideoContainer): void {
+    setContainer(next)
+    if (!qualitiesFor(next).some((q) => q.value === videoQuality)) setVideoQuality('1080')
   }
 
   function handleAudioFormat(format: AudioFormat): void {
@@ -219,7 +224,7 @@ export function DownloadForm({
         <TabsContent value="video">
           <div className="grid grid-cols-2 gap-4">
             <Field label="Format / container">
-              <Select value={container} onValueChange={(v) => setContainer(v as VideoContainer)}>
+              <Select value={container} onValueChange={(v) => handleContainer(v as VideoContainer)}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -238,7 +243,7 @@ export function DownloadForm({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {VIDEO_QUALITIES.map((q) => (
+                  {qualitiesFor(container).map((q) => (
                     <SelectItem key={q.value} value={q.value}>
                       {q.label}
                     </SelectItem>
@@ -247,6 +252,11 @@ export function DownloadForm({
               </Select>
             </Field>
           </div>
+          {container === 'mp4' && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              YouTube has H.264 up to 1080p. For 2K or 4K, choose MKV or WebM.
+            </p>
+          )}
         </TabsContent>
 
         <TabsContent value="audio">
