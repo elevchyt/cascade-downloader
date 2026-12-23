@@ -1,5 +1,6 @@
 import {
   X,
+  RotateCw,
   Square,
   FolderOpen,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { ErrorNotice } from '@/components/ErrorNotice'
 import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
 import type { Job } from '@/lib/types'
@@ -32,6 +34,7 @@ interface QueueItemProps {
   job: Job
   onCancel: (id: string) => void
   onRemove: (id: string) => void
+  onRetry: (job: Job) => void
   onOpenFolder: (dir: string) => void
 }
 
@@ -39,6 +42,7 @@ export function QueueItem({
   job,
   onCancel,
   onRemove,
+  onRetry,
   onOpenFolder
 }: QueueItemProps): React.JSX.Element {
   const meta = STATUS_META[job.status]
@@ -95,6 +99,17 @@ export function QueueItem({
                   onClick={() => onOpenFolder(job.outputDir)}
                 >
                   <FolderOpen className="h-4 w-4" />
+                </Button>
+              )}
+              {(job.status === 'error' || job.status === 'cancelled') && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7"
+                  title="Try again"
+                  onClick={() => onRetry(job)}
+                >
+                  <RotateCw className="h-4 w-4" />
                 </Button>
               )}
               {!active && (
@@ -165,9 +180,7 @@ export function QueueItem({
           )}
 
           {job.status === 'error' && job.error && (
-            <p className="mt-2 line-clamp-2 whitespace-pre-wrap break-words text-xs text-red-300/90">
-              {job.error}
-            </p>
+            <ErrorNotice className="mt-2 p-2 text-xs" error={job.error} />
           )}
         </div>
       </div>

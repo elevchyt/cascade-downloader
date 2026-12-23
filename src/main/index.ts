@@ -1,29 +1,23 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, nativeImage } from 'electron'
+import { app, shell, BrowserWindow, clipboard, ipcMain, dialog, nativeImage } from 'electron'
+import { release } from 'os'
 import { join } from 'path'
+import { getInfo, startDownload, type DownloadOptions, type RunningDownload } from './ytdlp'
+import { checkEngine, cleanStaging, installEngine, updateYtdlp } from './engine'
+import { toReport, type ErrorReport } from './errors'
+import { log, logPath } from './logger'
 import {
-  checkEnvironment,
-  getInfo,
-  setBinaries,
-  startDownload,
-  type DownloadOptions,
-  type RunningDownload
-} from './ytdlp'
-import {
-  resolveBinaries,
-  installEngine,
-  isManagedInstalled,
-  managedInstallSupported
-} from './engine'
+  checkForUpdate,
+  downloadUpdate,
+  getUpdateState,
+  initUpdater,
+  installUpdate,
+  openReleases
+} from './updater'
 
 const isDev = !app.isPackaged
+const ISSUES_URL = 'https://github.com/elevchyt/cascade-downloader/issues/new'
 
 const appIcon = nativeImage.createFromPath(join(__dirname, '../../resources/icon.png'))
-
-/** Re-point the engine at whatever binaries are currently available. */
-function refreshBinaries(): void {
-  const bins = resolveBinaries()
-  setBinaries({ ytdlp: bins.ytdlp, ffmpeg: bins.ffmpeg })
-}
 
 let mainWindow: BrowserWindow | null = null
 
@@ -57,8 +51,24 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => mainWindow?.show())
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (/^https?:/i.test(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
+  })
+
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    if (details.reason === 'clean-exit') return
+    log.error('The window crashed:', details)
+    const choice = dialog.showMessageBoxSync({
+      type: 'error',
+      title: 'Cascade',
+      message: 'Cascade ran into a problem and its window stopped working.',
+      detail: `Reason: ${details.reason}\nLog: ${logPath()}`,
+      buttons: ['Reload', 'Quit'],
+      defaultId: 0,
+      cancelId: 1
+    })
+    if (choice === 0) mainWindow?.reload()
+    else app.quit()
   })
 
   if (isDev && process.env['ELECTRON_RENDERER_URL']) {
@@ -74,34 +84,71 @@ function send(channel: string, payload: unknown): void {
   }
 }
 
+/** Errors nobody handled: log them and tell the user instead of failing silently. */
+function reportUnexpected(err: unknown): void {
+  log.error('Unexpected error:', err)
+  send('app:error', toReport(err, 'Unexpected error'))
+}
+
+function reportText(report: ErrorReport): string {
+  return [
+    `Cascade ${app.getVersion()} on ${process.platform} ${release()} (${process.arch})`,
+    '',
+    report.message,
+    '',
+    report.details
+  ].join('\n')
+}
+
 function registerIpc(): void {
-  ipcMain.handle('app:getDefaultDownloadDir', () => app.getPath('downloads'))
-
-  ipcMain.handle('env:check', () => checkEnvironment())
-
-  // Engine (yt-dlp + ffmpeg) status: is it ready, and can we auto-install it?
-  ipcMain.handle('engine:check', async () => {
-    refreshBinaries()
-    const env = await checkEnvironment()
-    return {
-      ready: Boolean(env.ytdlp && env.ffmpeg),
-      ytdlp: env.ytdlp,
-      ffmpeg: env.ffmpeg,
-      managedInstalled: isManagedInstalled(),
-      canInstall: managedInstallSupported
+  ipcMain.handle('app:getDefaultDownloadDir', () => {
+    try {
+      return app.getPath('downloads')
+    } catch {
+      return app.getPath('home')
     }
   })
 
-  // Download + unpack the managed engine, streaming progress to the renderer.
+  ipcMain.handle('report:copy', (_e, report: ErrorReport) =>
+    clipboard.writeText(reportText(report))
+  )
+  ipcMain.handle('report:openLog', () => shell.showItemInFolder(logPath()))
+  // Opens a prefilled form in the browser; the user reviews it and decides whether to send it.
+  ipcMain.handle('report:issue', (_e, report: ErrorReport) => {
+    const query = new URLSearchParams({
+      title: report.message.slice(0, 120),
+      body: `What were you doing?\n\n\n\`\`\`\n${reportText(report).slice(-4000)}\n\`\`\``
+    })
+    return shell.openExternal(`${ISSUES_URL}?${query}`)
+  })
+  ipcMain.on('report:renderer', (_e, details: string) => log.error('Interface error:', details))
+
+  ipcMain.handle('updater:get', () => getUpdateState())
+  ipcMain.handle('updater:download', () => downloadUpdate())
+  ipcMain.handle('updater:install', () => installUpdate())
+  ipcMain.handle('updater:openReleases', () => openReleases())
+
+  ipcMain.handle('engine:check', () => checkEngine())
+
+  // Download + unpack whatever is missing, streaming progress to the renderer.
   ipcMain.handle('engine:install', async () => {
     try {
-      await installEngine((p) => send('engine:progress', p))
-      refreshBinaries()
-      const env = await checkEnvironment()
-      const ready = Boolean(env.ytdlp && env.ffmpeg)
-      return { ok: ready, error: ready ? undefined : 'Engine installed but failed to start.' }
+      const status = await installEngine((p) => send('engine:progress', p))
+      if (!status.ready) throw new Error('The engine was installed but does not start.')
+      return { ok: true }
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      log.error('Engine setup failed:', err)
+      return { ok: false, error: toReport(err, 'Engine setup failed') }
+    }
+  })
+
+  // Keep yt-dlp current. Not fatal: the installed version keeps working offline.
+  ipcMain.handle('engine:update', async () => {
+    try {
+      return await updateYtdlp((p) => send('engine:progress', p))
+    } catch (err) {
+      log.warn('Could not update yt-dlp:', err)
+      return false
     }
   })
 
@@ -120,13 +167,8 @@ function registerIpc(): void {
       const info = await getInfo(url)
       return { ok: true, info }
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message.includes('ENOENT')
-            ? 'yt-dlp was not found on PATH.'
-            : err.message
-          : String(err)
-      return { ok: false, error: message.split('\n').slice(-3).join('\n') }
+      log.error(`Reading ${url} failed:`, err)
+      return { ok: false, error: toReport(err, `Reading failed: ${url}`) }
     }
   })
 
@@ -139,9 +181,9 @@ function registerIpc(): void {
         jobs.delete(jobId)
         send('download:event', { jobId, type: 'done' })
       },
-      onError: (message) => {
+      onError: (error) => {
         jobs.delete(jobId)
-        send('download:event', { jobId, type: 'error', message })
+        send('download:event', { jobId, type: 'error', error })
       }
     })
     jobs.set(jobId, running)
@@ -161,12 +203,16 @@ function registerIpc(): void {
   ipcMain.handle('shell:showItem', (_e, path: string) => shell.showItemInFolder(path))
 }
 
-app.whenReady().then(() => {
-  // Point the engine at the managed binaries (falls back to PATH in dev).
-  refreshBinaries()
+process.on('uncaughtException', reportUnexpected)
+process.on('unhandledRejection', reportUnexpected)
 
+app.whenReady().then(() => {
+  log.info(`Cascade ${app.getVersion()} started on ${process.platform} ${release()}`)
+  initUpdater((s) => send('updater:state', s))
+  cleanStaging().catch((err) => log.warn('Could not clean up:', err))
   registerIpc()
   createWindow()
+  void checkForUpdate()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

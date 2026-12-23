@@ -1,25 +1,10 @@
 import { spawn, execFile } from 'child_process'
 import { promisify } from 'util'
+import { binaryPath, childEnv, engineDir, managedInstallSupported } from './engine'
+import { toReport, type ErrorReport } from './errors'
+import { log } from './logger'
 
 const execFileAsync = promisify(execFile)
-
-/**
- * Resolved binary names. yt-dlp and ffmpeg are expected on PATH (the common
- * Windows / macOS / Linux install case). These can be overridden at runtime.
- */
-let YT_DLP_BIN = 'yt-dlp'
-let FFMPEG_BIN = 'ffmpeg'
-
-export function setBinaries(opts: { ytdlp?: string; ffmpeg?: string }): void {
-  if (opts.ytdlp) YT_DLP_BIN = opts.ytdlp
-  if (opts.ffmpeg) FFMPEG_BIN = opts.ffmpeg
-}
-
-function ffmpegDir(): string {
-  // yt-dlp wants the *directory* containing ffmpeg, not the binary itself.
-  const idx = Math.max(FFMPEG_BIN.lastIndexOf('/'), FFMPEG_BIN.lastIndexOf('\\'))
-  return idx > 0 ? FFMPEG_BIN.slice(0, idx) : ''
-}
 
 export type DownloadMode = 'video' | 'audio'
 export type VideoContainer = 'mp4' | 'mkv' | 'webm'
@@ -53,26 +38,14 @@ export interface DownloadOptions {
   embedMetadata: boolean
 }
 
-export interface EnvStatus {
-  ytdlp: string | null
-  ffmpeg: string | null
-}
-
-export async function checkEnvironment(): Promise<EnvStatus> {
-  const status: EnvStatus = { ytdlp: null, ffmpeg: null }
-  try {
-    const { stdout } = await execFileAsync(YT_DLP_BIN, ['--version'], { timeout: 15000 })
-    status.ytdlp = stdout.trim()
-  } catch {
-    status.ytdlp = null
+/** Arguments shared by every yt-dlp call. */
+function baseArgs(): string[] {
+  // A personal yt-dlp config could change formats or output paths under us.
+  const args = ['--ignore-config']
+  if (managedInstallSupported) {
+    args.push('--ffmpeg-location', engineDir(), '--js-runtimes', `deno:${binaryPath('deno')}`)
   }
-  try {
-    const { stdout } = await execFileAsync(FFMPEG_BIN, ['-version'], { timeout: 15000 })
-    status.ffmpeg = stdout.split('\n')[0]?.trim() ?? 'ffmpeg'
-  } catch {
-    status.ffmpeg = null
-  }
-  return status
+  return args
 }
 
 function ytThumb(id: string): string {
@@ -81,9 +54,11 @@ function ytThumb(id: string): string {
 
 /** Fetch metadata for a URL (single video or playlist) without downloading. */
 export async function getInfo(url: string): Promise<VideoInfo> {
-  const args = ['-J', '--flat-playlist', '--no-warnings', url]
-  const { stdout } = await execFileAsync(YT_DLP_BIN, args, {
-    timeout: 60000,
+  const args = [...baseArgs(), '-J', '--flat-playlist', '--no-warnings', '--', url]
+  const { stdout } = await execFileAsync(binaryPath('yt-dlp'), args, {
+    timeout: 90000,
+    env: childEnv(),
+    windowsHide: true,
     maxBuffer: 1024 * 1024 * 64
   })
   const data = JSON.parse(stdout)
@@ -153,10 +128,13 @@ function videoFormatSelector(container: VideoContainer, quality: string): string
 }
 
 export function buildArgs(opts: DownloadOptions): string[] {
-  const args: string[] = ['--newline', '--no-mtime', '--progress-template', buildProgressTemplate()]
-
-  const dir = ffmpegDir()
-  if (dir) args.push('--ffmpeg-location', dir)
+  const args: string[] = [
+    ...baseArgs(),
+    '--newline',
+    '--no-mtime',
+    '--progress-template',
+    buildProgressTemplate()
+  ]
 
   // Output template — playlists get their own subfolder.
   const template = opts.downloadPlaylist
@@ -185,7 +163,7 @@ export function buildArgs(opts: DownloadOptions): string[] {
     args.push('--remux-video', opts.container)
   }
 
-  args.push(opts.url)
+  args.push('--', opts.url)
   return args
 }
 
@@ -203,7 +181,7 @@ export interface DownloadCallbacks {
   onStage: (stage: string) => void
   onLog: (line: string) => void
   onDone: (code: number) => void
-  onError: (message: string) => void
+  onError: (error: ErrorReport) => void
 }
 
 export interface RunningDownload {
@@ -217,10 +195,18 @@ function parseNumber(v: string): number {
 
 export function startDownload(opts: DownloadOptions, cb: DownloadCallbacks): RunningDownload {
   const args = buildArgs(opts)
-  const child = spawn(YT_DLP_BIN, args, { windowsHide: true })
+  const isWin = process.platform === 'win32'
+  const child = spawn(binaryPath('yt-dlp'), args, {
+    windowsHide: true,
+    env: childEnv(),
+    // Own process group, so cancelling also stops the ffmpeg it started.
+    detached: !isWin
+  })
 
   let cancelled = false
+  let settled = false
   let stderrBuf = ''
+  let finishedItems = 0
 
   const handleLine = (raw: string): void => {
     const line = raw.trimEnd()
@@ -230,6 +216,7 @@ export function startDownload(opts: DownloadOptions, cb: DownloadCallbacks): Run
       const parts = line.split('||')
       // parts: [PROG, percent, speed, eta, downloaded, total, plIndex, plCount, title]
       const percent = parseFloat((parts[1] ?? '').replace('%', '').trim()) || 0
+      if (percent >= 100) finishedItems++
       cb.onProgress({
         percent,
         speed: (parts[2] ?? '').trim(),
@@ -269,34 +256,52 @@ export function startDownload(opts: DownloadOptions, cb: DownloadCallbacks): Run
     }
   })
 
-  child.on('error', (err) => {
-    cb.onError(
-      err.message.includes('ENOENT')
-        ? 'yt-dlp was not found. Make sure yt-dlp is installed and on your PATH.'
-        : err.message
-    )
-  })
+  const fail = (err: unknown): void => {
+    if (settled || cancelled) return
+    settled = true
+    log.error(`Download failed: ${opts.url}\n${err instanceof Error ? err.message : err}`)
+    cb.onError(toReport(err, `Download failed: ${opts.url}`))
+  }
+
+  child.on('error', fail)
 
   child.on('close', (code) => {
     if (stdoutBuf.trim()) handleLine(stdoutBuf)
     // Stopped by the user — the renderer already shows "Cancelled".
-    if (cancelled) return
+    if (cancelled || settled) return
     if (code === 0) {
+      settled = true
       cb.onDone(0)
-    } else {
-      const tail = stderrBuf.split(/\r?\n/).filter(Boolean).slice(-4).join('\n')
-      cb.onError(tail || `yt-dlp exited with code ${code}`)
+      return
     }
+    const output = stderrBuf.trim() || `yt-dlp exited with code ${code}`
+    const skipped = output.split(/\r?\n/).filter((l) => l.startsWith('ERROR:')).length
+    // With --ignore-errors the rest of the playlist has been downloaded.
+    if (opts.downloadPlaylist && finishedItems > 0 && skipped > 0) {
+      settled = true
+      log.warn(`Playlist finished with errors: ${opts.url}\n${output}`)
+      cb.onError({
+        message: `Finished, but ${skipped} playlist ${skipped === 1 ? 'video' : 'videos'} could not be downloaded.`,
+        details: toReport(output, `Playlist: ${opts.url}`).details
+      })
+      return
+    }
+    fail(output)
   })
 
   return {
     cancel: (): void => {
       cancelled = true
-      if (process.platform === 'win32' && child.pid) {
+      if (!child.pid) return
+      if (isWin) {
         // Kill the whole tree so ffmpeg children die too.
         spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
       } else {
-        child.kill('SIGTERM')
+        try {
+          process.kill(-child.pid, 'SIGTERM')
+        } catch {
+          // Already gone.
+        }
       }
     }
   }

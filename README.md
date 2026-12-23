@@ -16,18 +16,34 @@ A slick, dark-mode desktop app for downloading YouTube **videos** and **playlist
 
 ## Requirements
 
-**End users need nothing installed.** The installer stays small; on **first
-run** Cascade downloads its media engine —
-[**yt-dlp**](https://github.com/yt-dlp/yt-dlp) (the download engine) and
-[**ffmpeg**/**ffprobe**](https://ffmpeg.org/) (merging, remuxing, audio
-conversion) — into the user's app-data folder (`%APPDATA%/cascade-downloader/bin`
-on Windows, `~/.config/cascade-downloader/bin` on Linux), a one-time download of
-about 120 MB (~80 MB on Linux). A friendly setup screen shows the progress, and
-the binaries are resolved by absolute path at runtime — the app never touches the
-user's `PATH`.
+**End users need nothing installed.** On launch, Cascade checks its media engine
+and downloads whatever is missing or broken, with a progress bar for each part:
 
-> In development the app falls back to `yt-dlp` / `ffmpeg` on your `PATH` if they
-> exist, so the setup screen is skipped and you can iterate without downloading.
+- [**yt-dlp**](https://github.com/yt-dlp/yt-dlp), the download engine
+- [**FFmpeg**/**ffprobe**](https://ffmpeg.org/) for merging, remuxing, and audio conversion
+- [**Deno**](https://deno.com/), the JavaScript runtime yt-dlp needs for YouTube
+
+The one-time download is about 120 MB on Linux and 170 MB on Windows. Every file
+is checked against its published checksum and test-run before it is used. The
+engine lives in the app-data folder (`%APPDATA%/cascade-downloader/bin` on
+Windows, `~/.config/cascade-downloader/bin` on Linux).
+
+Copies of yt-dlp or FFmpeg already on your `PATH` are **not** used: YouTube
+rejects outdated yt-dlp versions, which is what distro packages usually are.
+Cascade also updates its own yt-dlp in the background on launch.
+
+## Updates
+
+On launch, Cascade checks this repo's
+[releases](https://github.com/elevchyt/cascade-downloader/releases) and asks
+before downloading or installing a new version. Version 1.0.0 has no updater, so
+it has to be replaced by hand once.
+
+## When something goes wrong
+
+Errors are shown in plain language, with **Show details**, **Copy details**,
+**Open log**, and **Report on GitHub** (opens a prefilled issue for you to review;
+nothing is sent automatically). The log is `logs/cascade.log` in the app-data folder.
 
 ## Development
 
@@ -46,7 +62,7 @@ pnpm build:win
 ```
 
 Builds the app and produces a small NSIS installer in `release/`. The engine is
-fetched on first run, not bundled, so the installer stays lightweight.
+fetched on launch, not bundled, so the installer stays lightweight.
 
 - `pnpm make:icon` — regenerate the app icon (`build/icon.ico`, `build/icon.png`, `resources/icon.png`).
 - `pnpm build:dir` — produce an unpacked `release/win-unpacked/` build (no installer) for quick testing.
@@ -57,10 +73,18 @@ fetched on first run, not bundled, so the installer stays lightweight.
 pnpm build:linux
 ```
 
-Produces a portable `release/Cascade-<version>-x86_64.AppImage`. On first run the
-engine is fetched from the standalone `yt-dlp_linux` build and a static FFmpeg
-build ([johnvansickle.com](https://johnvansickle.com/ffmpeg/)), unpacked with the
-system `tar`.
+Produces a portable `release/Cascade-<version>-x86_64.AppImage`. FFmpeg comes from
+the static builds at [johnvansickle.com](https://johnvansickle.com/ffmpeg/) and is
+unpacked with the system `tar` and `xz`.
+
+## Publishing a release
+
+1. Bump `version` in `package.json`, then run `pnpm build:linux` and `pnpm build:win`.
+2. Create a GitHub release tagged `v<version>` and attach these files from `release/`:
+   - `Cascade-<version>-x86_64.AppImage` and `latest-linux.yml`
+   - `Cascade-<version>-setup.exe`, `Cascade-<version>-setup.exe.blockmap`, and `latest.yml`
+
+The updater reads the two `.yml` files. A release without them is invisible to it.
 
 ## Tech stack
 
@@ -70,14 +94,16 @@ system `tar`.
 | UI          | React 18, TypeScript, Tailwind CSS, shadcn/ui       |
 | Icons       | lucide-react                                        |
 | Package mgr | pnpm                                                |
-| Engine      | yt-dlp + ffmpeg/ffprobe (downloaded on first run)   |
+| Engine      | yt-dlp + ffmpeg/ffprobe + Deno (managed by the app) |
 | Packaging   | electron-builder (NSIS, AppImage)                   |
 
 ## How it works
 
 The renderer (React) sends download requests over a typed `contextBridge` API to the Electron main process, which spawns `yt-dlp` with the appropriate arguments and streams parsed progress back to the UI. yt-dlp handles the actual downloading and hands off to `ffmpeg` for any format conversion or audio extraction.
 
-`src/main/engine.ts` manages the engine: on first run it downloads yt-dlp and ffmpeg into the app-data folder (with a `PATH` fallback in development) and resolves them by absolute path. The first-run download is driven by `SetupScreen` in the renderer.
+- `src/main/engine.ts` checks, installs, and updates the engine; `SetupScreen` shows the progress.
+- `src/main/updater.ts` wraps `electron-updater`; `UpdateDialog` is the prompt.
+- `src/main/errors.ts` turns raw errors into readable messages; `ErrorNotice` displays them.
 
 > Download content you have the rights to. Respect YouTube's Terms of Service and applicable copyright law.
 

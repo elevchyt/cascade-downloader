@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Inbox, Trash2, Loader2 } from 'lucide-react'
 import { TitleBar } from '@/components/TitleBar'
 import { SetupScreen } from '@/components/SetupScreen'
 import { DownloadForm, type StartConfig } from '@/components/DownloadForm'
 import { QueueItem } from '@/components/QueueItem'
+import { ErrorNotice } from '@/components/ErrorNotice'
+import { UpdateDialog } from '@/components/UpdateDialog'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import type { Job } from '@/lib/types'
+import type { EngineStatus, ErrorReport, Job, UpdateState } from '@/lib/types'
 
 const CONVERTING_STAGES = [
   'Converting audio',
@@ -21,41 +23,85 @@ function makeId(): string {
   return `job_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }
 
-interface EngineGate {
-  ready: boolean
-  canInstall: boolean
-}
+const ACTIVE: Job['status'][] = ['downloading', 'processing', 'queued']
 
 function App(): React.JSX.Element {
-  const [env, setEnv] = useState<{ ytdlp: string | null; ffmpeg: string | null } | null>(null)
-  const [gate, setGate] = useState<'checking' | 'setup' | 'ready'>('checking')
-  const [engineStatus, setEngineStatus] = useState<EngineGate>({ ready: false, canInstall: true })
+  const [engine, setEngine] = useState<EngineStatus | null>(null)
+  const [ready, setReady] = useState(false)
+  const [engineUpdate, setEngineUpdate] = useState<number | null>(null)
+  const [update, setUpdate] = useState<UpdateState | null>(null)
+  const [showUpdate, setShowUpdate] = useState(false)
+  const [appError, setAppError] = useState<ErrorReport | null>(null)
   const [outputDir, setOutputDir] = useState('')
   const [jobs, setJobs] = useState<Job[]>([])
-  const jobsRef = useRef<Job[]>([])
-  jobsRef.current = jobs
 
-  // Boot: verify the engine (yt-dlp + ffmpeg) is available before showing the app.
   useEffect(() => {
-    window.cascade.getDefaultDownloadDir().then(setOutputDir)
-    window.cascade.checkEngine().then((s) => {
-      setEngineStatus({ ready: s.ready, canInstall: s.canInstall })
-      setEnv({ ytdlp: s.ytdlp, ffmpeg: s.ffmpeg })
-      setGate(s.ready ? 'ready' : 'setup')
+    const showError = (reason: unknown): void => {
+      const details = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)
+      window.cascade.logError(details)
+      setAppError({ message: 'Something unexpected went wrong.', details })
+    }
+    const onError = (e: globalThis.ErrorEvent): void => showError(e.error ?? e.message)
+    const onRejection = (e: PromiseRejectionEvent): void => showError(e.reason)
+    window.addEventListener('error', onError)
+    window.addEventListener('unhandledrejection', onRejection)
+    const unsub = window.cascade.onAppError(setAppError)
+    return () => {
+      window.removeEventListener('error', onError)
+      window.removeEventListener('unhandledrejection', onRejection)
+      unsub()
+    }
+  }, [])
+
+  // Prompt when the launch check finds a new release (it may finish before we subscribe).
+  useEffect(() => {
+    const unsub = window.cascade.onUpdate((s) => {
+      setUpdate(s)
+      if (s.phase === 'available' || s.phase === 'downloaded' || s.phase === 'error')
+        setShowUpdate(true)
+    })
+    void window.cascade.getUpdate().then((s) => {
+      // The snapshot can arrive after a newer event: never let it overwrite one.
+      setUpdate((prev) => prev ?? s)
+      if (s.phase !== 'none') setShowUpdate(true)
+    })
+    return unsub
+  }, [])
+
+  const handleEngineReady = useCallback(() => setReady(true), [])
+
+  // Boot: verify the engine is available before showing the app.
+  useEffect(() => {
+    void window.cascade.getDefaultDownloadDir().then(setOutputDir)
+    void window.cascade.checkEngine().then((s) => {
+      setEngine(s)
+      setReady(s.ready)
     })
   }, [])
 
-  function handleEngineReady(): void {
-    window.cascade.checkEngine().then((s) => setEnv({ ytdlp: s.ytdlp, ffmpeg: s.ffmpeg }))
-    setGate('ready')
-  }
+  // Once usable, bring yt-dlp up to date in the background.
+  useEffect(() => {
+    if (!ready) return
+    const unsub = window.cascade.onEngineProgress((p) =>
+      setEngineUpdate(
+        p.phase === 'done' || p.phase === 'error'
+          ? null
+          : p.phase === 'download' && p.total > 0
+            ? (p.received / p.total) * 100
+            : 100
+      )
+    )
+    void window.cascade.updateEngine().finally(() => setEngineUpdate(null))
+    return unsub
+  }, [ready])
 
   // Subscribe to download progress events from the main process.
   useEffect(() => {
     const unsub = window.cascade.onDownloadEvent((ev) => {
       setJobs((prev) =>
         prev.map((job) => {
-          if (job.id !== ev.jobId) return job
+          // Late events must not revive a job the user stopped.
+          if (job.id !== ev.jobId || job.status === 'cancelled') return job
           switch (ev.type) {
             case 'progress':
               return {
@@ -79,7 +125,7 @@ function App(): React.JSX.Element {
             case 'done':
               return { ...job, status: 'done', percent: 100, speed: '', eta: '', stage: '' }
             case 'error':
-              return { ...job, status: 'error', error: ev.message }
+              return { ...job, status: 'error', error: ev.error }
             default:
               return job
           }
@@ -94,7 +140,7 @@ function App(): React.JSX.Element {
     if (dir) setOutputDir(dir)
   }
 
-  function handleStart(config: StartConfig): void {
+  function handleStart(config: StartConfig, dir = outputDir): void {
     const id = makeId()
     const job: Job = {
       id,
@@ -106,7 +152,8 @@ function App(): React.JSX.Element {
       audioFormat: config.audioFormat,
       audioBitrate: config.audioBitrate,
       downloadPlaylist: config.downloadPlaylist,
-      outputDir,
+      embedMetadata: config.embedMetadata,
+      outputDir: dir,
       status: 'downloading',
       percent: 0,
       speed: '',
@@ -121,7 +168,7 @@ function App(): React.JSX.Element {
 
     window.cascade.startDownload(id, {
       url: config.url,
-      outputDir,
+      outputDir: dir,
       mode: config.mode,
       container: config.container,
       videoQuality: config.videoQuality,
@@ -130,6 +177,11 @@ function App(): React.JSX.Element {
       downloadPlaylist: config.downloadPlaylist,
       embedMetadata: config.embedMetadata
     })
+  }
+
+  function handleRetry(job: Job): void {
+    handleRemove(job.id)
+    handleStart(job, job.outputDir)
   }
 
   function handleCancel(id: string): void {
@@ -149,26 +201,54 @@ function App(): React.JSX.Element {
     )
   }
 
-  const activeCount = jobs.filter((j) =>
-    ['downloading', 'processing', 'queued'].includes(j.status)
-  ).length
+  const activeCount = jobs.filter((j) => ACTIVE.includes(j.status)).length
   const hasFinished = jobs.some((j) => ['done', 'error', 'cancelled'].includes(j.status))
 
-  if (gate === 'checking') {
+  const overlays = (
+    <>
+      {showUpdate && update && update.phase !== 'none' && (
+        <UpdateDialog
+          update={update}
+          activeDownloads={activeCount}
+          onClose={() => setShowUpdate(false)}
+        />
+      )}
+      {appError && (
+        <ErrorNotice
+          className="fixed bottom-4 right-4 z-50 w-96 bg-card shadow-2xl"
+          error={appError}
+          onDismiss={() => setAppError(null)}
+        />
+      )}
+    </>
+  )
+
+  if (!engine) {
     return (
       <div className="app-backdrop flex h-screen w-screen items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        {overlays}
       </div>
     )
   }
 
-  if (gate === 'setup') {
-    return <SetupScreen status={engineStatus} onReady={handleEngineReady} />
+  if (!ready) {
+    return (
+      <>
+        <SetupScreen status={engine} onReady={handleEngineReady} />
+        {overlays}
+      </>
+    )
   }
 
   return (
     <div className="app-backdrop flex h-screen flex-col overflow-hidden">
-      <TitleBar env={env} />
+      <TitleBar
+        update={update}
+        onShowUpdate={() => setShowUpdate(true)}
+        engineUpdate={engineUpdate}
+      />
+      {overlays}
 
       <div className="grid flex-1 grid-cols-[minmax(420px,1fr)_minmax(380px,1.05fr)] gap-5 overflow-hidden p-5 pt-1">
         {/* Left: configure a download */}
@@ -182,7 +262,7 @@ function App(): React.JSX.Element {
               <DownloadForm
                 outputDir={outputDir}
                 onPickFolder={handlePickFolder}
-                onStart={handleStart}
+                onStart={(config) => handleStart(config)}
               />
             </div>
           </ScrollArea>
@@ -228,6 +308,7 @@ function App(): React.JSX.Element {
                     job={job}
                     onCancel={handleCancel}
                     onRemove={handleRemove}
+                    onRetry={handleRetry}
                     onOpenFolder={(dir) => window.cascade.openFolder(dir)}
                   />
                 ))}

@@ -1,20 +1,16 @@
-import { useState } from 'react'
-import { Download, Loader2, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertCircle, CheckCircle2, Download, Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
+import { ErrorNotice } from '@/components/ErrorNotice'
 import { cn, formatBytes } from '@/lib/utils'
+import type { ComponentKey, EngineProgress, EngineStatus, ErrorReport } from '@/lib/types'
 
-interface EngineStatus {
-  ready: boolean
-  canInstall: boolean
+const LABELS: Record<ComponentKey, { label: string; hint: string }> = {
+  'yt-dlp': { label: 'yt-dlp', hint: 'download engine' },
+  ffmpeg: { label: 'FFmpeg', hint: 'conversion & merging' },
+  deno: { label: 'Deno', hint: 'YouTube player support' }
 }
-
-type CompState = { phase: 'idle' | 'download' | 'extract' | 'done'; received: number; total: number }
-
-const COMPONENTS = [
-  { key: 'yt-dlp' as const, label: 'yt-dlp', hint: 'download engine' },
-  { key: 'ffmpeg' as const, label: 'FFmpeg', hint: 'conversion & merging' }
-]
 
 interface SetupScreenProps {
   status: EngineStatus
@@ -22,148 +18,131 @@ interface SetupScreenProps {
 }
 
 export function SetupScreen({ status, onReady }: SetupScreenProps): React.JSX.Element {
+  const missing = status.components.filter((c) => c.version === null)
   const [installing, setInstalling] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [prog, setProg] = useState<Record<'yt-dlp' | 'ffmpeg', CompState>>({
-    'yt-dlp': { phase: 'idle', received: 0, total: 0 },
-    ffmpeg: { phase: 'idle', received: 0, total: 0 }
-  })
+  const [error, setError] = useState<ErrorReport | null>(null)
+  const [progress, setProgress] = useState<Partial<Record<ComponentKey, EngineProgress>>>({})
+  const started = useRef(false)
 
-  async function recheck(): Promise<void> {
-    const s = await window.cascade.checkEngine()
-    if (s.ready) onReady()
-  }
-
-  async function start(): Promise<void> {
+  const start = useCallback(async (): Promise<void> => {
     setInstalling(true)
     setError(null)
-    setProg({
-      'yt-dlp': { phase: 'idle', received: 0, total: 0 },
-      ffmpeg: { phase: 'idle', received: 0, total: 0 }
-    })
-    const unsub = window.cascade.onEngineProgress((p) => {
-      setProg((prev) => ({
-        ...prev,
-        [p.component]: { phase: p.phase, received: p.received, total: p.total }
-      }))
-    })
+    // Keep finished rows; the ones that failed start over.
+    setProgress((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([, p]) => p.phase === 'done'))
+    )
     const res = await window.cascade.installEngine()
-    unsub()
     setInstalling(false)
     if (res.ok) onReady()
-    else setError(res.error ?? 'The engine could not be installed.')
+    else if (res.error) setError(res.error)
+  }, [onReady])
+
+  // Subscribed for the whole screen: the last events can arrive after the install call returns.
+  useEffect(
+    () =>
+      window.cascade.onEngineProgress((p) => setProgress((prev) => ({ ...prev, [p.component]: p }))),
+    []
+  )
+
+  // Missing components are installed right away, without asking.
+  useEffect(() => {
+    if (!status.canInstall || started.current) return
+    started.current = true
+    void start()
+  }, [status.canInstall, start])
+
+  async function recheck(): Promise<void> {
+    if ((await window.cascade.checkEngine()).ready) onReady()
   }
 
-  function rowPercent(s: CompState): number {
-    if (s.phase === 'done') return 100
-    if (s.phase === 'extract') return 100
-    if (s.total > 0) return Math.min(100, (s.received / s.total) * 100)
-    return s.phase === 'idle' ? 0 : 5
-  }
+  const rows = missing.map((c) => {
+    const p = progress[c.key]
+    const total = p?.phase === 'download' && p.total > 0 ? p.total : c.approxBytes
+    const fraction = !p || p.phase === 'error' ? 0 : p.phase === 'download' ? p.received / total : 1
+    return { key: c.key, phase: p?.phase, total, received: p?.received ?? 0, fraction }
+  })
+  const totalBytes = rows.reduce((sum, r) => sum + r.total, 0)
+  const overall =
+    totalBytes > 0 ? (rows.reduce((sum, r) => sum + r.total * r.fraction, 0) / totalBytes) * 100 : 0
 
   return (
-    <div className="app-backdrop flex h-screen w-screen flex-col items-center justify-center px-8">
-      <div className="w-full max-w-md">
+    <div className="app-backdrop flex h-screen w-screen flex-col items-center justify-center overflow-y-auto px-8">
+      <div className="drag-region absolute inset-x-0 top-0 h-11" />
+      <div className="w-full max-w-md py-6">
         <div className="flex flex-col items-center text-center">
           <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary shadow-xl shadow-primary/30">
             <Download className="h-8 w-8 text-primary-foreground" />
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight">Set up Cascade</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Setting up Cascade</h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            {status.canInstall ? (
-              <>
-                Cascade needs its media engine — <span className="text-foreground">yt-dlp</span> and{' '}
-                <span className="text-foreground">FFmpeg</span> — to download and convert videos.
-                This is a one-time setup of about&nbsp;120&nbsp;MB.
-              </>
-            ) : (
-              <>
-                Cascade needs <span className="text-foreground">yt-dlp</span> and{' '}
-                <span className="text-foreground">FFmpeg</span> available on your PATH. Install them,
-                then re-check below.
-              </>
-            )}
+            {status.canInstall
+              ? `Downloading the tools Cascade needs, about ${formatBytes(totalBytes, 0)}. This happens once.`
+              : 'Install yt-dlp and FFmpeg so they are available on your PATH, then check again.'}
           </p>
         </div>
 
-        {/* Progress rows — shown while installing or after */}
-        {status.canInstall && (installing || error) && (
-          <div className="mt-7 space-y-4 rounded-xl border border-border bg-card/60 p-4">
-            {COMPONENTS.map(({ key, label, hint }) => {
-              const s = prog[key]
-              const pct = rowPercent(s)
-              const done = s.phase === 'done'
-              return (
-                <div key={key} className="space-y-1.5">
+        {status.canInstall && (
+          <>
+            <div className="mt-7 space-y-2">
+              <Progress value={overall} aria-label="Overall setup progress" />
+              <div className="flex justify-between text-xs tabular-nums text-muted-foreground">
+                <span>{installing ? 'Installing…' : error ? 'Setup stopped' : 'Starting…'}</span>
+                <span>{Math.floor(overall)}%</span>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-4 rounded-xl border border-border bg-card/60 p-4">
+              {rows.map((r) => (
+                <div key={r.key} className="space-y-1.5">
                   <div className="flex items-center justify-between text-sm">
                     <span className="flex items-center gap-2 font-medium">
-                      {done ? (
+                      {r.phase === 'done' ? (
                         <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                      ) : installing ? (
-                        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                      ) : r.phase === 'error' ? (
+                        <AlertCircle className="h-4 w-4 text-red-300" />
                       ) : (
-                        <span className="h-4 w-4" />
+                        <Loader2
+                          className={cn('h-4 w-4 text-primary', installing && 'animate-spin')}
+                        />
                       )}
-                      {label}
-                      <span className="text-xs font-normal text-muted-foreground">{hint}</span>
+                      {LABELS[r.key].label}
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {LABELS[r.key].hint}
+                      </span>
                     </span>
                     <span className="text-xs tabular-nums text-muted-foreground">
-                      {s.phase === 'extract'
-                        ? 'Extracting…'
-                        : s.total > 0
-                          ? `${formatBytes(s.received)} / ${formatBytes(s.total)}`
-                          : done
-                            ? 'Done'
-                            : ''}
+                      {r.phase === 'done'
+                        ? 'Done'
+                        : r.phase === 'error'
+                          ? 'Failed'
+                          : r.phase === 'verify'
+                            ? 'Verifying…'
+                            : r.phase === 'extract'
+                              ? 'Unpacking…'
+                              : r.phase === 'download'
+                                ? `${formatBytes(r.received)} / ${formatBytes(r.total)}`
+                                : 'Waiting…'}
                     </span>
                   </div>
                   <Progress
-                    value={pct}
-                    indicatorClassName={cn(done && 'bg-emerald-400')}
+                    value={r.fraction * 100}
+                    aria-label={`${LABELS[r.key].label} progress`}
+                    indicatorClassName={cn(r.phase === 'done' && 'bg-emerald-400')}
                   />
                 </div>
-              )
-            })}
-          </div>
+              ))}
+            </div>
+          </>
         )}
 
-        {error && (
-          <div className="mt-4 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-red-300">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span className="whitespace-pre-wrap break-words">{error}</span>
-          </div>
-        )}
+        {error && <ErrorNotice className="mt-4" error={error} />}
 
-        <div className="mt-7">
-          {status.canInstall ? (
-            <Button size="lg" className="w-full text-base font-semibold" disabled={installing} onClick={start}>
-              {installing ? (
-                <>
-                  <Loader2 className="animate-spin" />
-                  Installing engine…
-                </>
-              ) : error ? (
-                <>
-                  <RefreshCw />
-                  Retry
-                </>
-              ) : (
-                <>
-                  <Download />
-                  Download &amp; install engine
-                </>
-              )}
-            </Button>
-          ) : (
-            <Button size="lg" variant="secondary" className="w-full" onClick={recheck}>
-              <RefreshCw />
-              Re-check
-            </Button>
-          )}
-          <p className="mt-3 text-center text-xs text-muted-foreground">
-            Saved to your app data folder · only needed once
-          </p>
-        </div>
+        {(error || !status.canInstall) && (
+          <Button size="lg" className="mt-6 w-full" onClick={status.canInstall ? start : recheck}>
+            <RefreshCw />
+            {status.canInstall ? 'Retry' : 'Check again'}
+          </Button>
+        )}
       </div>
     </div>
   )

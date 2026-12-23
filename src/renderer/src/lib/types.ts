@@ -1,3 +1,12 @@
+export type {
+  ComponentKey,
+  EngineProgress,
+  EngineStatus,
+  ErrorReport,
+  UpdateState
+} from '../../../preload'
+import type { ErrorReport } from '../../../preload'
+
 export type DownloadMode = 'video' | 'audio'
 export type VideoContainer = 'mp4' | 'mkv' | 'webm'
 export type AudioFormat = 'mp3' | 'vorbis' | 'opus'
@@ -32,6 +41,7 @@ export interface Job {
   audioFormat: AudioFormat
   audioBitrate: string
   downloadPlaylist: boolean
+  embedMetadata: boolean
   outputDir: string
   status: JobStatus
   percent: number
@@ -41,7 +51,7 @@ export interface Job {
   currentTitle: string
   playlistIndex: number
   playlistCount: number
-  error: string | null
+  error: ErrorReport | null
 }
 
 export const VIDEO_QUALITIES: { value: string; label: string }[] = [

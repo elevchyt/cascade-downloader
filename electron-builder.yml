@@ -31,3 +31,8 @@ linux:
   icon: build/icon.png
   synopsis: YouTube video & playlist downloader
   artifactName: ${productName}-${version}-${arch}.${ext}
+# The in-app updater reads latest.yml / latest-linux.yml from the GitHub release.
+publish:
+  provider: github
+  owner: elevchyt
+  repo: cascade-downloader

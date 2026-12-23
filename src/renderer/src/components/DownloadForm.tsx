@@ -6,7 +6,6 @@ import {
   Loader2,
   Download,
   ListVideo,
-  AlertCircle,
   Link2
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -22,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select'
+import { ErrorNotice } from '@/components/ErrorNotice'
 import { cn, formatDuration } from '@/lib/utils'
 import {
   AUDIO_BITRATES,
@@ -30,6 +30,7 @@ import {
   VIDEO_QUALITIES,
   type AudioFormat,
   type DownloadMode,
+  type ErrorReport,
   type VideoContainer,
   type VideoInfo
 } from '@/lib/types'
@@ -75,7 +76,7 @@ export function DownloadForm({
   const [url, setUrl] = useState('')
   const [info, setInfo] = useState<VideoInfo | null>(null)
   const [fetching, setFetching] = useState(false)
-  const [fetchError, setFetchError] = useState<string | null>(null)
+  const [fetchError, setFetchError] = useState<ErrorReport | null>(null)
 
   const [mode, setMode] = useState<DownloadMode>('video')
   const [container, setContainer] = useState<VideoContainer>('mp4')
@@ -99,7 +100,7 @@ export function DownloadForm({
       setInfo(res.info)
       setDownloadPlaylist(res.info.isPlaylist)
     } else {
-      setFetchError(res.error ?? 'Could not read that link.')
+      setFetchError(res.error ?? { message: 'Could not read that link.', details: target })
     }
   }
 
@@ -156,12 +157,7 @@ export function DownloadForm({
       </div>
 
       {/* Preview / error */}
-      {fetchError && (
-        <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-red-300">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span className="whitespace-pre-wrap break-words">{fetchError}</span>
-        </div>
-      )}
+      {fetchError && <ErrorNotice error={fetchError} />}
 
       {info && (
         <div className="flex gap-3 rounded-xl border border-border bg-secondary/30 p-3">
