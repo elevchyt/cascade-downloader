@@ -15,7 +15,7 @@ import { Badge } from '@/components/ui/badge'
 import { ErrorNotice } from '@/components/ErrorNotice'
 import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
-import type { Job } from '@/lib/types'
+import { isLossless, type Job } from '@/lib/types'
 
 const STATUS_META: Record<
   Job['status'],
@@ -138,9 +138,11 @@ export function QueueItem({
             </Badge>
             <Badge variant="outline">
               {job.mode === 'audio'
-                ? job.audioBitrate === 'best'
-                  ? 'best'
-                  : `${job.audioBitrate}kbps`
+                ? isLossless(job.audioFormat)
+                  ? `${job.audioBitDepth}-bit`
+                  : job.audioBitrate === 'best'
+                    ? 'best'
+                    : `${job.audioBitrate}kbps`
                 : job.videoQuality === 'best'
                   ? 'best'
                   : `${job.videoQuality}p`}

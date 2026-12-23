@@ -9,7 +9,8 @@ import type { ErrorReport } from '../../../preload'
 
 export type DownloadMode = 'video' | 'audio'
 export type VideoContainer = 'mp4' | 'mkv' | 'webm'
-export type AudioFormat = 'mp3' | 'vorbis' | 'opus'
+export type AudioFormat = 'mp3' | 'vorbis' | 'opus' | 'wav' | 'flac'
+export type AudioBitDepth = '16' | '24' | '32'
 
 export interface VideoInfo {
   url: string
@@ -40,6 +41,7 @@ export interface Job {
   videoQuality: string
   audioFormat: AudioFormat
   audioBitrate: string
+  audioBitDepth: AudioBitDepth
   downloadPlaylist: boolean
   embedMetadata: boolean
   outputDir: string
@@ -74,8 +76,23 @@ export const VIDEO_CONTAINERS: { value: VideoContainer; label: string }[] = [
 export const AUDIO_FORMATS: { value: AudioFormat; label: string }[] = [
   { value: 'mp3', label: 'MP3 · MPEG Layer-3' },
   { value: 'vorbis', label: 'OGG Vorbis' },
-  { value: 'opus', label: 'OGG Opus' }
+  { value: 'opus', label: 'OGG Opus' },
+  { value: 'wav', label: 'WAV · Uncompressed' },
+  { value: 'flac', label: 'FLAC · Lossless' }
 ]
+
+/** Lossless formats have a bit depth instead of a bitrate. */
+export const isLossless = (format: AudioFormat): boolean => format === 'wav' || format === 'flac'
+
+const BIT_DEPTHS: { value: AudioBitDepth; label: string }[] = [
+  { value: '16', label: '16-bit · CD quality' },
+  { value: '24', label: '24-bit · Studio' },
+  { value: '32', label: '32-bit float' }
+]
+
+/** 32-bit float exists only for WAV. */
+export const bitDepthsFor = (format: AudioFormat): typeof BIT_DEPTHS =>
+  format === 'wav' ? BIT_DEPTHS : BIT_DEPTHS.filter((d) => d.value !== '32')
 
 export const AUDIO_BITRATES: { value: string; label: string }[] = [
   { value: 'best', label: 'Best (source quality)' },

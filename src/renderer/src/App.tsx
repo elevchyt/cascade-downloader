@@ -151,6 +151,7 @@ function App(): React.JSX.Element {
       videoQuality: config.videoQuality,
       audioFormat: config.audioFormat,
       audioBitrate: config.audioBitrate,
+      audioBitDepth: config.audioBitDepth,
       downloadPlaylist: config.downloadPlaylist,
       embedMetadata: config.embedMetadata,
       outputDir: dir,
@@ -174,6 +175,7 @@ function App(): React.JSX.Element {
       videoQuality: config.videoQuality,
       audioFormat: config.audioFormat,
       audioBitrate: config.audioBitrate,
+      audioBitDepth: config.audioBitDepth,
       downloadPlaylist: config.downloadPlaylist,
       embedMetadata: config.embedMetadata
     })

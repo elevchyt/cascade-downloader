@@ -28,6 +28,9 @@ import {
   AUDIO_FORMATS,
   VIDEO_CONTAINERS,
   VIDEO_QUALITIES,
+  bitDepthsFor,
+  isLossless,
+  type AudioBitDepth,
   type AudioFormat,
   type DownloadMode,
   type ErrorReport,
@@ -43,6 +46,7 @@ export interface StartConfig {
   videoQuality: string
   audioFormat: AudioFormat
   audioBitrate: string
+  audioBitDepth: AudioBitDepth
   downloadPlaylist: boolean
   embedMetadata: boolean
 }
@@ -83,6 +87,7 @@ export function DownloadForm({
   const [videoQuality, setVideoQuality] = useState('1080')
   const [audioFormat, setAudioFormat] = useState<AudioFormat>('mp3')
   const [audioBitrate, setAudioBitrate] = useState('320')
+  const [audioBitDepth, setAudioBitDepth] = useState<AudioBitDepth>('16')
   const [downloadPlaylist, setDownloadPlaylist] = useState(false)
   const [embedMetadata, setEmbedMetadata] = useState(true)
 
@@ -104,6 +109,11 @@ export function DownloadForm({
     }
   }
 
+  function handleAudioFormat(format: AudioFormat): void {
+    setAudioFormat(format)
+    if (!bitDepthsFor(format).some((d) => d.value === audioBitDepth)) setAudioBitDepth('24')
+  }
+
   function handleStart(): void {
     const target = url.trim()
     if (!target) return
@@ -115,6 +125,7 @@ export function DownloadForm({
       videoQuality,
       audioFormat,
       audioBitrate,
+      audioBitDepth,
       downloadPlaylist,
       embedMetadata
     })
@@ -241,7 +252,7 @@ export function DownloadForm({
         <TabsContent value="audio">
           <div className="grid grid-cols-2 gap-4">
             <Field label="Audio format">
-              <Select value={audioFormat} onValueChange={(v) => setAudioFormat(v as AudioFormat)}>
+              <Select value={audioFormat} onValueChange={(v) => handleAudioFormat(v as AudioFormat)}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -254,21 +265,47 @@ export function DownloadForm({
                 </SelectContent>
               </Select>
             </Field>
-            <Field label="Quality (bitrate)">
-              <Select value={audioBitrate} onValueChange={setAudioBitrate}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {AUDIO_BITRATES.map((b) => (
-                    <SelectItem key={b.value} value={b.value}>
-                      {b.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+            {isLossless(audioFormat) ? (
+              <Field label="Bit depth">
+                <Select
+                  value={audioBitDepth}
+                  onValueChange={(v) => setAudioBitDepth(v as AudioBitDepth)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bitDepthsFor(audioFormat).map((d) => (
+                      <SelectItem key={d.value} value={d.value}>
+                        {d.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            ) : (
+              <Field label="Quality (bitrate)">
+                <Select value={audioBitrate} onValueChange={setAudioBitrate}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {AUDIO_BITRATES.map((b) => (
+                      <SelectItem key={b.value} value={b.value}>
+                        {b.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
           </div>
+          {isLossless(audioFormat) && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              YouTube audio is already compressed, so this makes larger files for editing, not
+              better sound.
+            </p>
+          )}
         </TabsContent>
       </Tabs>
 

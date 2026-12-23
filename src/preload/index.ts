@@ -17,8 +17,9 @@ export interface DownloadOptions {
   mode: 'video' | 'audio'
   container: 'mp4' | 'mkv' | 'webm'
   videoQuality: string
-  audioFormat: 'mp3' | 'vorbis' | 'opus'
+  audioFormat: 'mp3' | 'vorbis' | 'opus' | 'wav' | 'flac'
   audioBitrate: string
+  audioBitDepth: '16' | '24' | '32'
   downloadPlaylist: boolean
   embedMetadata: boolean
 }

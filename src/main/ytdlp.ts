@@ -8,7 +8,9 @@ const execFileAsync = promisify(execFile)
 
 export type DownloadMode = 'video' | 'audio'
 export type VideoContainer = 'mp4' | 'mkv' | 'webm'
-export type AudioFormat = 'mp3' | 'vorbis' | 'opus'
+export type AudioFormat = 'mp3' | 'vorbis' | 'opus' | 'wav' | 'flac'
+
+export type AudioBitDepth = '16' | '24' | '32'
 
 export interface VideoInfo {
   url: string
@@ -33,6 +35,8 @@ export interface DownloadOptions {
   audioFormat: AudioFormat
   // 'best' or a bitrate like '320'
   audioBitrate: string
+  // wav / flac only
+  audioBitDepth: AudioBitDepth
   // playlist
   downloadPlaylist: boolean
   embedMetadata: boolean
@@ -127,6 +131,15 @@ function videoFormatSelector(container: VideoContainer, quality: string): string
   return `bestvideo${h}+bestaudio/best${h}/best`
 }
 
+/** ffmpeg output options that set the bit depth of a lossless file. */
+function losslessArgs(format: 'wav' | 'flac', depth: AudioBitDepth): string {
+  if (format === 'wav') {
+    return `-c:a ${{ '16': 'pcm_s16le', '24': 'pcm_s24le', '32': 'pcm_f32le' }[depth]}`
+  }
+  // ffmpeg has no 24-bit sample format: FLAC stores 24 bits out of s32.
+  return depth === '16' ? '-c:a flac -sample_fmt s16' : '-c:a flac -sample_fmt s32'
+}
+
 export function buildArgs(opts: DownloadOptions): string[] {
   const args: string[] = [
     ...baseArgs(),
@@ -155,8 +168,15 @@ export function buildArgs(opts: DownloadOptions): string[] {
 
   if (opts.mode === 'audio') {
     args.push('-x', '--audio-format', opts.audioFormat)
-    // yt-dlp: 0 (best VBR) .. 10, or a bitrate like 192K
-    args.push('--audio-quality', opts.audioBitrate === 'best' ? '0' : `${opts.audioBitrate}K`)
+    if (opts.audioFormat === 'wav' || opts.audioFormat === 'flac') {
+      args.push(
+        '--postprocessor-args',
+        `ExtractAudio:${losslessArgs(opts.audioFormat, opts.audioBitDepth)}`
+      )
+    } else {
+      // yt-dlp: 0 (best VBR) .. 10, or a bitrate like 192K
+      args.push('--audio-quality', opts.audioBitrate === 'best' ? '0' : `${opts.audioBitrate}K`)
+    }
   } else {
     args.push('-f', videoFormatSelector(opts.container, opts.videoQuality))
     args.push('--merge-output-format', opts.container)

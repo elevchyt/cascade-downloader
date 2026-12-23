@@ -8,7 +8,7 @@ A slick, dark-mode desktop app for downloading YouTube **videos** and **playlist
 
 - **Single videos and full playlists** — paste any video or playlist URL.
 - **Video mode** — choose the container (`MP4`, `MKV`, `WebM`) and a max resolution (up to 4K). Streams are merged/remuxed into the format you pick.
-- **Audio-only mode** — extract to `MP3`, `OGG Vorbis`, or `OGG Opus` at a chosen bitrate (96–320 kbps, or source-best).
+- **Audio-only mode** — extract to `MP3`, `OGG Vorbis`, or `OGG Opus` at a chosen bitrate (96–320 kbps, or source-best), or to `WAV` (16/24-bit, 32-bit float) or `FLAC` (16/24-bit).
 - **Live preview** — fetch the title, channel, thumbnail, and playlist size before downloading.
 - **Download queue** — concurrent jobs with real-time progress, speed, ETA, and per-playlist position.
 - **Embed thumbnail + metadata**, pick the output folder, cancel in flight, and open the result in your file manager.
